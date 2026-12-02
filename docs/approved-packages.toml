@@ -1,0 +1,58 @@
+# Approved packages: every direct dependency this repository declares (ADR 0158).
+# Checked in CI by scripts/check_approved_packages.py; regenerate with --seed.
+
+[[package]]
+ecosystem = "pypi"
+name = "cryptography"
+purpose = "Signs the client assertion of EntraCertificateCredential with the certificate's private key; optional `entra` extra."
+where = "pyproject.toml [project.optional-dependencies.entra]; pyproject.toml [dependency-groups.dev]"
+approval = "seed"
+date = 2026-12-02
+
+[[package]]
+ecosystem = "pypi"
+name = "httpx"
+purpose = "The HTTP client behind every request the SDK makes to the Masterly API."
+where = "pyproject.toml [project.dependencies]"
+approval = "seed"
+date = 2026-12-02
+
+[[package]]
+ecosystem = "pypi"
+name = "mypy"
+purpose = "Strict static type checking of the package in development and CI."
+where = "pyproject.toml [dependency-groups.dev]"
+approval = "seed"
+date = 2026-12-02
+
+[[package]]
+ecosystem = "pypi"
+name = "pandas"
+purpose = "Backs the DataFrame results of the optional `pandas` extra."
+where = "pyproject.toml [project.optional-dependencies.pandas]; pyproject.toml [dependency-groups.dev]"
+approval = "seed"
+date = 2026-12-02
+
+[[package]]
+ecosystem = "pypi"
+name = "pytest"
+purpose = "The test runner for the SDK's test suite."
+where = "pyproject.toml [dependency-groups.dev]"
+approval = "seed"
+date = 2026-12-02
+
+[[package]]
+ecosystem = "pypi"
+name = "ruamel-yaml"
+purpose = "Round-trip YAML parser that lets `masterly config migrate` rewrite a file while keeping comments, key order and quoting; optional `cli` extra."
+where = "pyproject.toml [project.optional-dependencies.cli]; pyproject.toml [dependency-groups.dev]"
+approval = "seed"
+date = 2026-12-02
+
+[[package]]
+ecosystem = "pypi"
+name = "ruff"
+purpose = "Linter for the package, tests and scripts in development and CI."
+where = "pyproject.toml [dependency-groups.dev]"
+approval = "seed"
+date = 2026-12-02

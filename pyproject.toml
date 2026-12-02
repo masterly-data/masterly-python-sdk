@@ -69,7 +69,7 @@ build-backend = "hatchling.build"
 packages = ["src/masterly"]
 
 [tool.hatch.build.targets.sdist]
-exclude = ["/.claude"]
+exclude = ["/.claude", "/scripts"]
 
 [tool.uv]
 # GHSA-6q48-6c7w-9gw2. certifi arrives through httpx/httpcore, not directly. A constraint,
@@ -95,6 +95,9 @@ ignore = ["S101"]
 # shell, and resolving git on PATH is the point — a hard-coded path would break the very
 # CI runners the check exists to run on.
 "scripts/*" = ["S603", "S607"]
+# The approved-packages checker is a byte-identical vendored copy of the canonical file and is
+# never edited here, so its one over-long line is allowed rather than reformatted.
+"scripts/check_approved_packages.py" = ["E501"]
 
 [tool.mypy]
 strict = true

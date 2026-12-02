@@ -47,6 +47,12 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10, pinned by digest
         with:
           python-version: ${{ matrix.python }}
+      # The approved-packages ledger (docs/approved-packages.toml) must list exactly the direct
+      # dependencies pyproject.toml declares. The checker reads TOML with tomllib, which is in
+      # the standard library from Python 3.11, so it runs on the 3.13 leg only. It needs no
+      # installed packages, no credential and no network.
+      - if: matrix.python == '3.13'
+        run: python3 scripts/check_approved_packages.py
       - run: uv sync
       - run: uv run ruff check
       # Strict, and on the package rather than the tests: a public client's types are
