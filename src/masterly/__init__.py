@@ -43,7 +43,7 @@ from masterly._pending import (
 )
 from masterly._precondition import Conflict, Precondition
 
-__version__ = "0.10.0"
+__version__ = "0.10.1"
 
 __all__ = [
     "AccessToken",
