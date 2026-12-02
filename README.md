@@ -121,6 +121,38 @@ issued the token. It is listed among your sessions in the app, where you revoke 
 other (`GET /v1/auth/sessions/mine` marks it `self_issued`). It does not belong in a scheduled
 job — that is what the other persona is for.
 
+### Signing in as a person on a headless machine
+
+On an install signed in through Entra ID, a script on a machine with no browser (a server you
+reach over SSH, a container, a notebook's terminal) can sign you in itself, with a device code.
+Install the extra, `pip install 'masterly[auth]'`, and hand the client an
+`EntraDeviceCodeCredential` as its token:
+
+```python
+from masterly import Client, EntraDeviceCodeCredential
+
+token = EntraDeviceCodeCredential(
+    tenant_id="72f988bf-86f1-41af-91ab-2d7cd011db47",   # the tenant's GUID
+    client_id="0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",   # the public client app's client id
+    scopes="api://masterly-prod/user_impersonation",    # the Masterly API's delegated scope
+    base_url="https://app.example.com",                 # the install the sign-in is for
+)
+
+client = Client("https://app.example.com", token, environment="env_prod_eu")
+```
+
+The first request prints a URL and a short code on stderr. Open the URL on any device, enter the
+code and sign in; the script carries on when you have. The credential refreshes your token
+shortly before it expires.
+
+Your sign-in is kept in the operating system's credential store — the macOS Keychain, Windows
+Credential Manager, or the Secret Service on Linux — never in a project file or any other file
+the SDK writes. Only the refresh token is kept there, under the install, the tenant and the client id, so
+the next run refreshes instead of asking you to sign in again, and no other install or app
+shares it. A refresh token Entra refuses is deleted, and the next request asks you to sign in.
+Where there is no operating-system store (a minimal container, or a backend that would write a
+file), the sign-in lasts only for the process, with a warning, and the next run asks again.
+
 ### A service-account token
 
 A **service account** is a machine principal created against exactly one Environment. It carries

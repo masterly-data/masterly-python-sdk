@@ -27,11 +27,15 @@ it expires — the form for a connection that outlives one token.
 :class:`EntraCertificateCredential` and :class:`EntraFederatedCredential` are such providers
 for a service identity: the client-credentials grant against one Entra tenant, proven with a
 certificate, or with a federated token — read from the file ``AZURE_FEDERATED_TOKEN_FILE``
-names (AKS workload identity) or got from a callable.
+names (AKS workload identity) or got from a callable. :class:`EntraDeviceCodeCredential` is one
+for a person: it signs them in with a device code, on any machine with a terminal, and keeps the
+sign-in in the operating system's credential store (``pip install 'masterly[auth]'``), never in a
+file, so the next run refreshes instead of asking again.
 """
 
 from masterly._auth import AccessToken, TokenProvider, TokenProviderError
 from masterly._client import ApiError, ChangePending, Client, Persona
+from masterly._delegated import EntraDeviceCodeCredential
 from masterly._entra import EntraCertificateCredential, EntraFederatedCredential
 from masterly._extract import ChangeFeed, RowPages
 from masterly._ingest import FullLoad, IngestMode, IngestReceipt, IngestReport, SourceTarget
@@ -53,6 +57,7 @@ __all__ = [
     "Client",
     "Conflict",
     "EntraCertificateCredential",
+    "EntraDeviceCodeCredential",
     "EntraFederatedCredential",
     "FullLoad",
     "IngestMode",

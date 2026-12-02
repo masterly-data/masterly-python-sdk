@@ -156,6 +156,7 @@ def _credential(
         "clock": clock,
         "sleep": clock.sleep,
         "prompt": lambda uri, code: shown.append((uri, code)),
+        "base_url": API,
         **kwargs,
     }
     return EntraDeviceCodeCredential(TENANT, CLIENT_ID, options.pop("scopes", SCOPE), **options)
@@ -170,9 +171,22 @@ def _chain(error: BaseException) -> list[BaseException]:
     return seen
 
 
-def test_the_credential_is_internal() -> None:
-    assert not hasattr(masterly, "EntraDeviceCodeCredential")
-    assert "EntraDeviceCodeCredential" not in masterly.__all__
+def test_the_credential_is_exported() -> None:
+    assert masterly.EntraDeviceCodeCredential is EntraDeviceCodeCredential
+    assert "EntraDeviceCodeCredential" in masterly.__all__
+    assert ":class:`EntraDeviceCodeCredential`" in (masterly.__doc__ or "")
+
+
+def test_base_url_is_keyword_only_and_its_trailing_slash_is_stripped() -> None:
+    store = _MemoryTokenStore()
+    with pytest.raises(TypeError):
+        EntraDeviceCodeCredential(TENANT, CLIENT_ID, SCOPE, store=store)
+    with pytest.raises(TypeError):
+        EntraDeviceCodeCredential(TENANT, CLIENT_ID, SCOPE, API, store=store)
+
+    credential = EntraDeviceCodeCredential(TENANT, CLIENT_ID, SCOPE, base_url=f"{API}//")
+
+    assert credential._store._service == f"masterly:{API}:{TENANT}"
 
 
 def test_sign_in_prompts_with_the_uri_and_user_code_and_polls_at_the_interval() -> None:
@@ -264,13 +278,20 @@ def test_a_discovery_document_off_the_pinned_authority_sends_nothing(
         {"scopes": "offline_access"},
         {"scopes": []},
         {"client_id": ""},
+        {"base_url": ""},
+        {"base_url": "/"},
     ],
 )
 def test_a_tenant_host_or_scope_that_cannot_be_pinned_is_refused_before_any_request(
     options: dict[str, Any],
 ) -> None:
     entra = _Entra()
-    arguments: dict[str, Any] = {"tenant_id": TENANT, "client_id": CLIENT_ID, "scopes": SCOPE}
+    arguments: dict[str, Any] = {
+        "tenant_id": TENANT,
+        "client_id": CLIENT_ID,
+        "scopes": SCOPE,
+        "base_url": API,
+    }
 
     with pytest.raises(ValueError):
         EntraDeviceCodeCredential(**{**arguments, **options}, transport=entra.transport)
@@ -429,7 +450,13 @@ def test_uam_nfr_002_the_core_writes_no_token_to_disk(
     clock = _Clock()
     # The default prompt: the user code and the URI on stderr, never the device code.
     credential = EntraDeviceCodeCredential(
-        TENANT, CLIENT_ID, SCOPE, transport=entra.transport, clock=clock, sleep=clock.sleep
+        TENANT,
+        CLIENT_ID,
+        SCOPE,
+        base_url=API,
+        transport=entra.transport,
+        clock=clock,
+        sleep=clock.sleep,
     )
 
     credential.get_token()

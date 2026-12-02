@@ -47,6 +47,11 @@ cli = ["ruamel.yaml>=0.18"]
 # key. An extra so the base install gains no crypto dependency. The floor is past
 # CVE-2024-12797 (in the OpenSSL its wheels bundle).
 entra = ["cryptography>=44.0.1"]
+# `EntraDeviceCodeCredential` keeping a person's sign-in between runs in the operating system's
+# credential store (Keychain, Windows Credential Manager, Secret Service). An extra so the base
+# install, and every machine identity, gains no dependency it does not use. The floor is the
+# current major release, whose backend layout (fail, null, chainer) the store vets.
+auth = ["keyring>=25"]
 
 [project.scripts]
 masterly = "masterly.cli:main"
@@ -59,6 +64,7 @@ dev = [
     "pandas>=2.0",
     "ruamel.yaml>=0.18",
     "cryptography>=44.0.1",
+    "keyring>=25",
 ]
 
 [build-system]

@@ -1,5 +1,5 @@
 """Entra ID delegated sign-in for a person, with the device-code flow, and the tokens it yields
-held in the process.
+kept for the next run in the operating system's credential store.
 
 :class:`EntraDeviceCodeCredential` is a :class:`~masterly.TokenProvider` that acts for the person
 who signs in, as a public client: it carries no client secret and no client assertion. The first
@@ -18,8 +18,12 @@ once per credential, over https, from the authority host. Its ``issuer`` must be
 ``token_endpoint`` must both be https on that same host. A document that fails a check sends
 nothing.
 
-No token is written to disk here: the in-process store is the only one. No access, refresh or ID
-token and no device code reaches a repr, an exception message or a log record. The device code is
+By default the token set is held in memory and its refresh token is kept in the operating
+system's credential store (:mod:`masterly._keyring_store`, the ``auth`` extra), under the Masterly
+install, the tenant and the client id, so a new process refreshes instead of signing in again.
+No token is ever written to a file: where there is no such store, the sign-in lasts only for the
+process. No access, refresh or ID token and no device code reaches a repr, an exception message, a
+warning or a log record. The device code is
 the secret half of a sign-in and is never shown; the user code is what the person types. Entra's
 ``error`` code is named when it refuses a request; its description and the rest of the body are
 not repeated.
@@ -155,12 +159,14 @@ def _scope(scopes: str | Sequence[str]) -> str:
 
 
 class EntraDeviceCodeCredential:
-    """A person's token from Entra ID, signed in with a device code and refreshed in the process.
+    """A person's token from Entra ID, signed in with a device code and refreshed when it is due.
 
     Args:
         tenant_id: The Entra tenant's GUID.
         client_id: The public client app registration's application (client) id.
         scopes: The Masterly API's delegated scope or scopes. ``offline_access`` is added.
+        base_url: The Masterly install the tokens are for, as given to :class:`~masterly.Client`.
+            It keys the sign-in kept in the credential store, with the tenant and the client id.
         authority_host: The Entra authority host. Use the default unless the tenant lives in a
             national cloud.
         transport: An httpx transport, for tests.
@@ -168,7 +174,8 @@ class EntraDeviceCodeCredential:
         sleep: Waits between polls, for tests.
         prompt: Shows the verification URI and the user code to the person. Writes them to
             stderr by default.
-        store: Where the token set is kept. In this process only, by default.
+        store: Where the token set is kept. By default, in memory with the refresh token in the
+            operating system's credential store, which needs ``pip install 'masterly[auth]'``.
     """
 
     def __init__(
@@ -177,6 +184,7 @@ class EntraDeviceCodeCredential:
         client_id: str,
         scopes: str | Sequence[str],
         *,
+        base_url: str,
         authority_host: str = _DEFAULT_AUTHORITY_HOST,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
@@ -190,11 +198,19 @@ class EntraDeviceCodeCredential:
             raise ValueError("client_id is required")
         self._client_id = client_id
         self._scope = _scope(scopes)
+        base_url = base_url.rstrip("/")
+        if not base_url:
+            raise ValueError("base_url is required")
         self._transport = transport
         self._clock = clock
         self._sleep = sleep
         self._prompt = prompt
-        self._store: _TokenStore = _MemoryTokenStore() if store is None else store
+        if store is None:
+            # Imported here: the store imports this module, and keyring only when it is built.
+            from masterly._keyring_store import _KeyringTokenStore
+
+            store = _KeyringTokenStore(f"masterly:{base_url}:{self._tenant_id}", client_id)
+        self._store: _TokenStore = store
         self._lock = threading.Lock()
         self._endpoints: _Endpoints | None = None
 
