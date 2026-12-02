@@ -14,6 +14,9 @@ text — as something a customer will read.
 - `src/masterly/cli/` — the `masterly` console script (`masterly config migrate`)
 - `tests/` — pytest suite; `examples/demo_data.py` — demo master-data generator
 - `scripts/check_release_record.py` — the release-record check (see `RELEASING.md`)
+- `scripts/check_approved_packages.py` — the approved-packages checker, a byte-identical copy of
+  the canonical one (ADR 0158); never edit it here
+- `docs/approved-packages.toml` — the ledger of every direct dependency and why it is there
 
 ## Commands
 
@@ -26,10 +29,14 @@ uv run ruff check                                # lint (rules and line length i
 uv run mypy src                                  # types; strict, on the package only
 uv build                                         # sdist and wheel, built with hatchling
 python3 scripts/check_release_record.py --selftest && python3 scripts/check_release_record.py
+python3 scripts/check_approved_packages.py       # dependency ledger; needs Python 3.11 or later
 ```
 
-`.github/workflows/ci.yml` runs ruff, mypy and pytest on Python 3.10 and 3.13, plus the
-release-record check. A change is gated on all of it.
+`.github/workflows/ci.yml` runs ruff, mypy and pytest on Python 3.10 and 3.13, the
+approved-packages check on the 3.13 leg only, plus the release-record check. A change is
+gated on all of it.
+
+A new direct dependency lands with its `docs/approved-packages.toml` entry in the same PR.
 
 ## Versioning and release
 
