@@ -91,6 +91,13 @@ def _authority_host(authority_host: str) -> str:
     return host
 
 
+def _on_authority_host(url: str, host: str) -> bool:
+    """Whether ``url`` is https on exactly ``host``, the pinned authority host."""
+    parts = urlsplit(url)
+    # netloc, not hostname: a user-info or port part does not pass for the host.
+    return parts.scheme == "https" and parts.netloc.lower() == host
+
+
 def _json_object(response: httpx.Response) -> dict[str, Any] | None:
     """The response's JSON object, or None. Never raises, so no exception holding the body is
     left as the context of the one raised next."""
@@ -206,9 +213,7 @@ class _EntraCredential:
         return endpoint
 
     def _on_authority_host(self, url: str) -> bool:
-        parts = urlsplit(url)
-        # netloc, not hostname: a user-info or port part does not pass for the host.
-        return parts.scheme == "https" and parts.netloc.lower() == self._host
+        return _on_authority_host(url, self._host)
 
     def __repr__(self) -> str:
         return (
