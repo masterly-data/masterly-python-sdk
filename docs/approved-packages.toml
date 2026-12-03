@@ -19,6 +19,14 @@ date = 2026-12-02
 
 [[package]]
 ecosystem = "pypi"
+name = "keyring"
+purpose = "Keeps the refresh token of EntraDeviceCodeCredential in the operating system's credential store between runs; optional `auth` extra."
+where = "pyproject.toml [project.optional-dependencies.auth]; pyproject.toml [dependency-groups.dev]"
+approval = "MAS-5966"
+date = 2026-12-02
+
+[[package]]
+ecosystem = "pypi"
 name = "mypy"
 purpose = "Strict static type checking of the package in development and CI."
 where = "pyproject.toml [dependency-groups.dev]"
