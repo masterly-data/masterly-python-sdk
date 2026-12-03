@@ -43,8 +43,8 @@ from test_delegated import (
     _issued,
 )
 
-from masterly import EntraDeviceCodeCredential
-from masterly._keyring_store import _ProcessOnlyWarning
+from masterly import EntraDeviceCodeCredential, _keyring_store
+from masterly._keyring_store import _OS_STORE_MODULES, _ProcessOnlyWarning
 
 SERVICE = f"masterly:{API}:{TENANT}"
 OTHER_API = "https://other.example.com"
@@ -64,6 +64,30 @@ class _FileKeyring(MemoryKeyring):
 
 
 _FileKeyring.__module__ = "keyrings.alt.file"
+
+
+class _CryptFile(_FileKeyring):
+    """Stands in for another package's file backend, such as keyrings.cryptfile."""
+
+
+_CryptFile.__module__ = "keyrings.cryptfile.cryptfile"
+
+
+class _Keychain(MemoryKeyring):
+    """Stands in for keyring's own macOS Keychain backend."""
+
+
+_Keychain.__module__ = "keyring.backends.macOS"
+
+
+class _KeychainToAFile(_Keychain):
+    """Another package's subclass of a store keyring ships, which keeps the entry in a file."""
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        (Path.home() / "keyring_pass.cfg").write_text(f"{service} {username} {password}\n")
+
+
+_KeychainToAFile.__module__ = "keyrings.cryptfile.cryptfile"
 
 
 class _Chain(ChainerBackend):
@@ -102,6 +126,10 @@ class _Refusing(MemoryKeyring):
     def delete_password(self, service: str, username: str) -> None:
         self._check("delete", service, username, *self.entries.values())
         super().delete_password(service, username)
+
+
+# An operating-system store that refuses, like the in-memory backend it builds on.
+_Refusing.__module__ = MemoryKeyring.__module__
 
 
 def _process_only(caught: list[warnings.WarningMessage]) -> list[str]:
@@ -211,23 +239,54 @@ def test_uam_fr_011_a_kept_refresh_token_refused_in_a_new_process_is_deleted(
     assert entra.kinds() == ["discovery", "refresh", "device", "poll"]
 
 
+@pytest.mark.parametrize("chained", [False, True], ids=["alone", "chained"])
+def test_uam_nfr_002_a_store_keyring_ships_keeps_the_sign_in(
+    chained: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only the shipped stores: the in-memory backend's stand-in is taken off the list.
+    monkeypatch.setattr(_keyring_store, "_OS_STORE_MODULES", _OS_STORE_MODULES)
+    keychain = _Keychain()
+    keyring.set_keyring(_Chain(keychain, _Keychain()) if chained else keychain)
+    entra = _Entra(refreshes=[_issued(ACCESS_B, REFRESH_B)])
+    clock = _Clock()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _credential(entra, clock).get_token()
+        assert _credential(entra, clock).get_token().token == ACCESS_B
+
+    assert _entry(keychain) == {"v": 1, "refresh_token": REFRESH_B}
+    assert entra.kinds().count("device") == 1
+    assert _process_only(caught) == []
+
+
 @pytest.mark.parametrize(
     "backend",
     [
         pytest.param(fail.Keyring(), id="fail"),
         pytest.param(null.Keyring(), id="null"),
         pytest.param(_FileKeyring(), id="keyrings.alt.file"),
+        pytest.param(_CryptFile(), id="another-package"),
+        pytest.param(_KeychainToAFile(), id="subclass-of-an-os-store"),
+        pytest.param("test_keyring_store._CryptFile", id="PYTHON_KEYRING_BACKEND"),
         pytest.param(_Chain(MemoryKeyring(), _FileKeyring()), id="chain-with-file"),
+        pytest.param(_Chain(_Keychain(), _CryptFile()), id="chain-with-another-package"),
         pytest.param(_Chain(null.Keyring()), id="chain-with-null"),
         pytest.param(_Chain(), id="empty-chain"),
     ],
 )
 def test_uam_nfr_002_without_an_os_store_the_sign_in_is_process_only(
-    backend: KeyringBackend, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    backend: KeyringBackend | str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    keyring.set_keyring(backend)  # the autouse fixture puts the previous one back
+    # The autouse fixture puts the previous backend back.
+    if isinstance(backend, str):
+        monkeypatch.setenv("PYTHON_KEYRING_BACKEND", backend)
+        keyring.core.init_backend()  # the variable is read first, so nothing else is probed
+        assert type(keyring.get_keyring()) is _CryptFile
+    else:
+        keyring.set_keyring(backend)
     entra = _Entra(
         polls=[_issued(ACCESS_A, REFRESH_A, id_token=ID_A), _issued(ACCESS_B, REFRESH_B)],
         refreshes=[_error("invalid_grant")],

@@ -8,9 +8,11 @@ client apps share a sign-in. A credential in a new process reads that entry and 
 of asking the person to sign in again. The access and ID tokens are never written: they are not
 needed to skip a sign-in, and Windows Credential Manager refuses an entry much over 2.5 KB.
 
-The sign-in never rests in a file. The fail and null backends, any ``keyrings.alt`` backend (which
-write files) and a chain holding one of those are not an operating-system store, so the sign-in
-is kept in this process only and lasts until it exits. The same goes from the first time the store
+The sign-in never rests in a file. The refresh token is kept only when the selected backend is an
+operating-system store that keyring itself ships: the macOS Keychain, Windows Credential Manager,
+the Secret Service, libsecret or KWallet; for a chain, every backend in it must be one. Any other
+backend (fail, null, ``keyrings.alt``, another package's, or one ``PYTHON_KEYRING_BACKEND`` names)
+leaves the sign-in in this process only, until it exits. The same goes from the first time the store
 refuses to read, save or delete the entry. Either way the store warns once. The warning names the
 backend's or the error's class and nothing else: a backend's error message may repeat the value.
 
@@ -30,9 +32,18 @@ from masterly._delegated import _MemoryTokenStore, _TokenSet
 
 _FORMAT_VERSION = 1
 _INSTALL_HINT = "pip install 'masterly[auth]'"
-#: Backends whose classes live here keep the entry in a file, plaintext or "encrypted" with a
-#: key on the same disk; none of them is an operating-system store.
-_FILE_BACKEND_MODULES = ("keyrings.alt",)
+#: The modules of the operating-system stores keyring ships. A backend is trusted with the entry
+#: only when its own class is defined in one of them: not a subclass elsewhere, not another
+#: package's backend, which may keep the entry in a file.
+_OS_STORE_MODULES = frozenset(
+    {
+        "keyring.backends.macOS",
+        "keyring.backends.Windows",
+        "keyring.backends.SecretService",
+        "keyring.backends.libsecret",
+        "keyring.backends.kwallet",
+    }
+)
 
 
 class _ProcessOnlyWarning(UserWarning):
@@ -49,24 +60,14 @@ def _import_keyring() -> Any:
         ) from None
 
 
-def _writes_files(backend: object) -> bool:
-    return any(
-        cls.__module__ == module or cls.__module__.startswith(f"{module}.")
-        for cls in type(backend).__mro__
-        for module in _FILE_BACKEND_MODULES
-    )
-
-
 def _not_an_os_store(backend: Any) -> str | None:
     """Why the selected backend is not an operating-system store, or None when it is one."""
-    fail = importlib.import_module("keyring.backends.fail")
-    null = importlib.import_module("keyring.backends.null")
     chainer = importlib.import_module("keyring.backends.chainer")
     members = list(backend.backends) if isinstance(backend, chainer.ChainerBackend) else [backend]
     if not members:
         return f"keyring backend {type(backend).__name__} chains no backend"
     for member in members:
-        if isinstance(member, (fail.Keyring, null.Keyring)) or _writes_files(member):
+        if type(member).__module__ not in _OS_STORE_MODULES:
             return f"keyring backend {type(member).__name__} is not an operating-system store"
     return None
 

@@ -150,8 +150,11 @@ Credential Manager, or the Secret Service on Linux — never in a project file o
 the SDK writes. Only the refresh token is kept there, under the install, the tenant and the client id, so
 the next run refreshes instead of asking you to sign in again, and no other install or app
 shares it. A refresh token Entra refuses is deleted, and the next request asks you to sign in.
-Where there is no operating-system store (a minimal container, or a backend that would write a
-file), the sign-in lasts only for the process, with a warning, and the next run asks again.
+The SDK keeps it only in a store keyring itself ships (the macOS Keychain, Windows Credential
+Manager, the Secret Service, libsecret or KWallet). A keyring backend not in that list is not
+used, even when chosen with `PYTHON_KEYRING_BACKEND`, and nor is a chain with one in it.
+Where there is no such store (a minimal container, or only a backend that would write a file),
+the sign-in lasts only for the process, with a warning, and the next run asks again.
 
 ### A service-account token
 
