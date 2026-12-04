@@ -156,6 +156,33 @@ used, even when chosen with `PYTHON_KEYRING_BACKEND`, and nor is a chain with on
 Where there is no such store (a minimal container, or only a backend that would write a file),
 the sign-in lasts only for the process, with a warning, and the next run asks again.
 
+### Signing in as a person in a browser
+
+At a desktop, where a browser runs on the same machine as the script, use
+`EntraBrowserCredential` instead and skip the code: it opens Entra's sign-in page in your browser
+and takes the answer on a one-shot listener on `127.0.0.1`. It needs the same extra,
+`pip install 'masterly[auth]'`, and the same tenant, client, scope and install:
+
+```python
+from masterly import Client, EntraBrowserCredential
+
+token = EntraBrowserCredential(
+    tenant_id="72f988bf-86f1-41af-91ab-2d7cd011db47",
+    client_id="0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+    scopes="api://masterly-prod/user_impersonation",
+    base_url="https://app.example.com",
+)
+
+client = Client("https://app.example.com", token, environment="env_prod_eu")
+```
+
+The app registration needs a redirect URI for it: under **Authentication**, add the platform
+**Mobile and desktop applications** with the redirect URI `http://127.0.0.1` (Entra accepts any
+port on it). The sign-in uses PKCE, so the app stays a public client with no secret. If no
+browser opens, the URL is printed on stderr; a sign-in not finished within five minutes is given
+up. Your sign-in is kept exactly as for the device code, under the same key, so either credential
+refreshes a sign-in the other made for the same app.
+
 ### A service-account token
 
 A **service account** is a machine principal created against exactly one Environment. It carries
