@@ -109,6 +109,9 @@ def run_login(
             credential._sign_in_afresh()
             if not store.keeps_entry():
                 return _fail("login", not_kept, code=1)
+    except OSError as exc:
+        # The loopback listener could not bind, or the browser could not be started.
+        return _fail("login", f"could not start the sign-in ({type(exc).__name__})")
     except (RuntimeError, ValueError, httpx.HTTPError) as exc:
         return _fail("login", exc if not isinstance(exc, httpx.HTTPError) else type(exc).__name__)
     held = store.load()
@@ -172,11 +175,18 @@ def run_whoami(
             )
             credential.get_token()
             tokens = store.load()
+            kept = store.keeps_entry()
     except (RuntimeError, ValueError, httpx.HTTPError) as exc:
         return _fail("whoami", exc if not isinstance(exc, httpx.HTTPError) else type(exc).__name__)
     claims = _id_claims(tokens.id_token if tokens else None)
     if tokens is None or not claims:
         return _fail("whoami", "Entra returned no ID token, so the signed-in user is unknown")
+    if not kept:
+        print(
+            "masterly whoami: the refreshed sign-in was not kept: the credential store refused "
+            "the rotated token, so the stored sign-in may no longer work; run `masterly login`",
+            file=sys.stderr,
+        )
     expires = datetime.fromtimestamp(tokens.expires_at, timezone.utc)
     print(f"user: {_claim(claims, 'preferred_username')}")
     print(f"oid: {_claim(claims, 'oid')}")

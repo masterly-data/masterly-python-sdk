@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     migrate = config_commands.add_parser(
         "migrate",
-        help="move a configuration repository to a newer schema version",
+        help="move a configuration repository to a newer schema version (needs the `cli` extra)",
         description=(
             "Rewrite the configuration documents in a repository from the schema version it "
             "declares (masterly.yaml; none means the version that predates the declaration) to "
@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
             "and print the unified diff of what changed. Only the files a migration step reaches "
             "are rewritten, keeping their comments, key order and indentation; what a step "
             "cannot do mechanically is reported for review. Nothing is committed: review the "
-            "diff and commit it yourself."
+            "diff and commit it yourself. Needs `pip install 'masterly[cli]'`."
         ),
     )
     migrate.add_argument(

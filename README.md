@@ -791,8 +791,8 @@ masterly logout --url ... --tenant ... --client-id ...
 - The refresh token is kept in the operating system's credential store under the install, the
   tenant and the client id, the entry `EntraDeviceCodeCredential` and `EntraBrowserCredential`
   use, so a script building one for the same app picks the sign-in up. With no such store
-  (a keyring backend that is not the macOS Keychain, Windows Credential Manager, Secret Service
-  or KWallet) nothing is written to a file: `login` says the sign-in was not kept and exits 1.
+  (a keyring backend that is not the macOS Keychain, Windows Credential Manager, Secret Service,
+  libsecret or KWallet) nothing is written to a file: `login` says the sign-in was not kept and exits 1.
 - `whoami` refreshes the cached sign-in and prints the user (`preferred_username`), its `oid`,
   the tenant and when the access token expires, in UTC. The claims are shown, not verified.
   With no cached sign-in it prints `not signed in`, exits 1 and sends nothing.

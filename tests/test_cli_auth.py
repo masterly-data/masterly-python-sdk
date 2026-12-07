@@ -151,6 +151,30 @@ def test_login_says_when_the_store_refuses_to_save(capsys: pytest.CaptureFixture
     assert "was not kept" in err and REFRESH_A not in err
 
 
+def test_login_reports_a_listener_or_browser_failure_cleanly(
+    keyring_backend: MemoryKeyring, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def opener(url: str) -> bool:
+        raise OSError("no browser")
+
+    assert cli.main(LOGIN, transport=_Entra(document=_document()).transport, opener=opener) == 2
+    err = capsys.readouterr().err
+    assert "masterly login:" in err and "OSError" in err and "Traceback" not in err
+
+
+def test_whoami_says_when_the_rotated_sign_in_was_not_kept(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    refusing = _Refusing("set")
+    keyring.set_keyring(refusing)
+    _seed(refusing)
+    entra, clock = _Entra(refreshes=[_issued(ACCESS_B, REFRESH_B, id_token=ID_TOKEN)]), _Clock()
+    assert cli.main(WHOAMI, transport=entra.transport, clock=clock) == 0
+    captured = capsys.readouterr()
+    assert "was not kept" in captured.err
+    assert REFRESH_B not in captured.err + captured.out
+
+
 def test_logout_deletes_only_the_named_entry(
     keyring_backend: MemoryKeyring, capsys: pytest.CaptureFixture[str]
 ) -> None:
