@@ -772,6 +772,35 @@ that could belong in more than one place — is listed under the diff for you to
 Nothing is committed: review the diff, then commit it. The warning's trailing id, such as
 `(data_models.attribute.historized)`, names the migration step that performs the change.
 
+## Command line: `masterly login`, `logout` and `whoami`
+
+Sign in to an install as yourself from a shell. These three commands need the `auth` extra
+(`pip install 'masterly[auth]'`); `masterly config migrate` needs the `cli` extra instead.
+
+```sh
+masterly login --url https://app.example.com --tenant <tenant guid> \
+  --client-id <app client id> --scope api://<application id>/user_impersonation
+masterly whoami --url ... --tenant ... --client-id ... --scope ...
+masterly logout --url ... --tenant ... --client-id ...
+```
+
+- `login` opens a browser on this machine (authorization code with PKCE on `127.0.0.1`); add
+  `--device-code` to be given a code to enter on any device instead. It always signs in anew,
+  even with a sign-in cached, and replaces it only once the new one succeeds. It asks for
+  `openid` and `profile` as well as your scope, so Entra returns the ID token `whoami` reads.
+- The refresh token is kept in the operating system's credential store under the install, the
+  tenant and the client id, the entry `EntraDeviceCodeCredential` and `EntraBrowserCredential`
+  use, so a script building one for the same app picks the sign-in up. With no such store
+  (a keyring backend that is not the macOS Keychain, Windows Credential Manager, Secret Service
+  or KWallet) nothing is written to a file: `login` says the sign-in was not kept and exits 1.
+- `whoami` refreshes the cached sign-in and prints the user (`preferred_username`), its `oid`,
+  the tenant and when the access token expires, in UTC. The claims are shown, not verified.
+  With no cached sign-in it prints `not signed in`, exits 1 and sends nothing.
+- `logout` deletes that one entry and exits 0 whether or not there was one. It is a local
+  sign-out: it does not revoke the refresh token at Entra.
+- A missing `auth` extra, a tenant that is not a GUID, or Entra refusing a request exits 2 with
+  a one-line message; no token or code is ever printed.
+
 ## Examples
 
 [`examples/demo_data.py`](examples/README.md) generates realistic demo master data —

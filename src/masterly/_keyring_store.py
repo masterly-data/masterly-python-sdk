@@ -29,6 +29,7 @@ import warnings
 from typing import Any
 
 from masterly._delegated import _MemoryTokenStore, _TokenSet
+from masterly._entra import _tenant
 
 _FORMAT_VERSION = 1
 _INSTALL_HINT = "pip install 'masterly[auth]'"
@@ -48,6 +49,17 @@ _OS_STORE_MODULES = frozenset(
 
 class _ProcessOnlyWarning(UserWarning):
     """The sign-in is kept in this process only, because no operating-system store will keep it."""
+
+
+def _entry_key(base_url: str, tenant_id: str, client_id: str) -> tuple[str, str]:
+    """The entry's service and username for one install, tenant and client app. The credentials
+    and the command line both address the entry through this."""
+    base_url = base_url.rstrip("/")
+    if not base_url:
+        raise ValueError("base_url is required")
+    if not client_id:
+        raise ValueError("client_id is required")
+    return f"masterly:{base_url}:{_tenant(tenant_id)}", client_id
 
 
 def _import_keyring() -> Any:
@@ -142,6 +154,12 @@ class _KeyringTokenStore:
             self._memory.delete()
             if self._persisting():
                 self._delete_entry()
+
+    def keeps_entry(self) -> bool:
+        """Whether the credential store keeps this entry: False for a backend that is not an
+        operating-system store, and from the first time the store refused an operation."""
+        with self._lock:
+            return self._persisting()
 
     def _delete_entry(self) -> None:
         try:
