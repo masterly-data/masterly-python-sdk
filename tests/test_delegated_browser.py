@@ -5,11 +5,13 @@ verifier or token in a repr, an error, a log, the listener's page or a file."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import logging
 import re
 import socket
 import threading
+import time
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -294,6 +296,62 @@ def test_a_sign_in_not_completed_in_time_times_out_and_closes_the_port() -> None
         _credential(entra, walk_away, clock).get_token()
 
     _refused_port(_port(urls[0]))
+    assert entra.kinds() == ["discovery"]
+
+
+def test_a_client_sending_a_byte_at_a_time_does_not_hold_the_listener_past_the_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    servers: list[_delegated._CallbackServer] = []
+
+    class _Recorded(_delegated._CallbackServer):
+        def __init__(self) -> None:
+            super().__init__()
+            servers.append(self)
+
+    monkeypatch.setattr(_delegated, "_CallbackServer", _Recorded)
+    entra = _Entra(document=_document())
+    clock = _Clock()
+    urls: list[str] = []
+    clients: list[socket.socket] = []
+    cut = threading.Event()
+
+    def trickle(client: socket.socket) -> None:
+        # Each byte comes within the handler's per-read timeout, so only the deadline can end it.
+        for _ in range(40):
+            if cut.wait(0.5):
+                return
+            try:
+                client.sendall(b"a")
+            except OSError:
+                return
+
+    def slow_client(url: str) -> None:
+        urls.append(url)
+        client = socket.create_connection(("127.0.0.1", _port(url)), timeout=5)
+        clients.append(client)
+        client.sendall(b"GET /?st")
+        accepted = time.monotonic() + 5
+        while servers[-1].in_flight is None and time.monotonic() < accepted:
+            time.sleep(0.01)
+        assert servers[-1].in_flight is not None
+        threading.Thread(target=trickle, args=(client,), daemon=True).start()
+        clock.now += 300 + 1
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="not completed within 300 seconds"):
+            _credential(entra, slow_client, clock).get_token()
+        elapsed = time.monotonic() - started
+    finally:
+        cut.set()
+
+    assert elapsed < 2.0
+    assert not any(t.name == "masterly-sign-in" for t in threading.enumerate())
+    _refused_port(_port(urls[0]))
+    # The cut connection ends: an orderly close, or a reset if bytes were left unread.
+    with clients[0], contextlib.suppress(ConnectionResetError):
+        assert clients[0].recv(1) == b""
     assert entra.kinds() == ["discovery"]
 
 

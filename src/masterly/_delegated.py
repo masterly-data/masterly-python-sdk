@@ -37,9 +37,11 @@ rest of the body are not repeated.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import math
+import socket
 import socketserver
 import sys
 import threading
@@ -197,6 +199,9 @@ class _CallbackServer(HTTPServer):
     def __init__(self) -> None:
         self.query: dict[str, list[str]] | None = None
         self.received = threading.Event()
+        self.in_flight: Any = None
+        self._closing = False
+        self._lock = threading.Lock()
         super().__init__((_LOOPBACK, 0), _CallbackHandler)
         self.timeout = _POLL_SECONDS
 
@@ -204,6 +209,27 @@ class _CallbackServer(HTTPServer):
         # TCPServer's bind alone: HTTPServer's would look the address up for a name never used.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = _LOOPBACK, int(self.server_address[1])
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        with self._lock:
+            if self._closing:
+                self.shutdown_request(request)
+                return
+            self.in_flight = request
+        try:
+            super().process_request(request, client_address)
+        finally:
+            with self._lock:
+                self.in_flight = None
+
+    def abandon(self) -> None:
+        """Take no more requests and cut the one in flight. The handler's timeout bounds each
+        read, not the request, so a client sending a byte at a time could otherwise hold it."""
+        with self._lock:
+            self._closing = True
+            if self.in_flight is not None:
+                with contextlib.suppress(OSError):
+                    self.in_flight.shutdown(socket.SHUT_RDWR)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # The default prints a traceback to stderr, which may repeat what the request carried.
@@ -590,8 +616,10 @@ class EntraBrowserCredential(_EntraDelegatedCredential):
                     )
         finally:
             stop.set()
+            server.abandon()
             if listening.is_alive():
-                listening.join()
+                # Bounded: once cut, the thread ends within one poll of the listening socket.
+                listening.join(1.0)
             server.server_close()
         query = server.query or {}
         code = self._callback_value(query, "code")
