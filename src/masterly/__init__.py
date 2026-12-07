@@ -30,12 +30,14 @@ certificate, or with a federated token — read from the file ``AZURE_FEDERATED_
 names (AKS workload identity) or got from a callable. :class:`EntraDeviceCodeCredential` is one
 for a person: it signs them in with a device code, on any machine with a terminal, and keeps the
 sign-in in the operating system's credential store (``pip install 'masterly[auth]'``), never in a
-file, so the next run refreshes instead of asking again.
+file, so the next run refreshes instead of asking again. :class:`EntraBrowserCredential` signs a
+person in at a desktop instead, in the browser on the same machine, and keeps the sign-in the
+same way.
 """
 
 from masterly._auth import AccessToken, TokenProvider, TokenProviderError
 from masterly._client import ApiError, ChangePending, Client, Persona
-from masterly._delegated import EntraDeviceCodeCredential
+from masterly._delegated import EntraBrowserCredential, EntraDeviceCodeCredential
 from masterly._entra import EntraCertificateCredential, EntraFederatedCredential
 from masterly._extract import ChangeFeed, RowPages
 from masterly._ingest import FullLoad, IngestMode, IngestReceipt, IngestReport, SourceTarget
@@ -56,6 +58,7 @@ __all__ = [
     "ChangePending",
     "Client",
     "Conflict",
+    "EntraBrowserCredential",
     "EntraCertificateCredential",
     "EntraDeviceCodeCredential",
     "EntraFederatedCredential",
