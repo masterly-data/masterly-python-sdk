@@ -1,21 +1,29 @@
-"""The ``masterly`` command line — installed by the ``cli`` extra (``pip install masterly[cli]``).
+"""The ``masterly`` command line.
 
-One command today: ``masterly config migrate``, which moves a configuration repository to a
-newer schema version as a reviewable edit (ADR 0082, rule 5). The client library itself does
-not depend on this package; the extra is what pulls in the YAML round-trip parser the command
-needs, and the base ``masterly`` stays a two-dependency client.
+``masterly config migrate`` moves a configuration repository to a newer schema version as a
+reviewable edit (ADR 0082, rule 5); it needs the ``cli`` extra (``pip install masterly[cli]``),
+which pulls in the YAML round-trip parser. ``masterly login``, ``logout`` and ``whoami`` sign a
+person in to an install with Microsoft Entra ID and keep the sign-in in the operating system's
+credential store; they need the ``auth`` extra (``pip install masterly[auth]``). The client
+library itself does not depend on this package, and the base ``masterly`` stays a
+two-dependency client. Each command imports what it needs when it runs, so ``config migrate``
+never loads the credentials or keyring.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from masterly import __version__
 from masterly.cli._schema import CURRENT_SCHEMA_VERSION
+
+if TYPE_CHECKING:
+    import httpx
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     migrate = config_commands.add_parser(
         "migrate",
-        help="move a configuration repository to a newer schema version",
+        help="move a configuration repository to a newer schema version (needs the `cli` extra)",
         description=(
             "Rewrite the configuration documents in a repository from the schema version it "
             "declares (masterly.yaml; none means the version that predates the declaration) to "
@@ -39,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
             "and print the unified diff of what changed. Only the files a migration step reaches "
             "are rewritten, keeping their comments, key order and indentation; what a step "
             "cannot do mechanically is reported for review. Nothing is committed: review the "
-            "diff and commit it yourself."
+            "diff and commit it yourself. Needs `pip install 'masterly[cli]'`."
         ),
     )
     migrate.add_argument(
@@ -69,14 +77,91 @@ def build_parser() -> argparse.ArgumentParser:
             "cutover; a rename before it is listed and exits 0"
         ),
     )
+    login = commands.add_parser(
+        "login",
+        help="sign in to an install as yourself (needs the `auth` extra)",
+        description=(
+            "Sign in with Microsoft Entra ID as a person and keep the sign-in in the operating "
+            "system's credential store, under the install, tenant and client id, so a script "
+            "using the Masterly client refreshes it. By default a browser on this machine is "
+            "opened (authorization code with PKCE on 127.0.0.1); --device-code prints a code to "
+            "enter on any device instead. It always signs in anew, replacing a cached sign-in. "
+            "Needs `pip install 'masterly[auth]'`."
+        ),
+    )
+    _add_entry_options(login)
+    _add_scope_option(login)
+    login.add_argument(
+        "--device-code",
+        action="store_true",
+        help="use the device-code flow instead of opening a browser",
+    )
+
+    logout = commands.add_parser(
+        "logout",
+        help="forget the cached sign-in for an install (needs the `auth` extra)",
+        description=(
+            "Delete the sign-in kept for this install, tenant and client id from the operating "
+            "system's credential store. Exits 0 when there is none. Other entries are not "
+            "touched. Needs `pip install 'masterly[auth]'`."
+        ),
+    )
+    _add_entry_options(logout)
+
+    whoami = commands.add_parser(
+        "whoami",
+        help="show who is signed in to an install (needs the `auth` extra)",
+        description=(
+            "Refresh the cached sign-in and print the user, the tenant and when the access token "
+            "expires. Never starts a sign-in: with none cached it says so and exits 1. Needs "
+            "`pip install 'masterly[auth]'`."
+        ),
+    )
+    _add_entry_options(whoami)
+    _add_scope_option(whoami)
     return parser
 
 
-def main(argv: Sequence[str] | None = None, *, today: date | None = None) -> int:
+def _add_entry_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--url", required=True, help="the Masterly install's base URL")
+    parser.add_argument("--tenant", required=True, help="the Entra tenant (a GUID)")
+    parser.add_argument("--client-id", required=True, help="the Entra app registration's client id")
+
+
+def _add_scope_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--scope",
+        required=True,
+        help="the Masterly API's delegated scope, e.g. api://<application id>/user_impersonation "
+        "(openid and profile are asked for as well)",
+    )
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    today: date | None = None,
+    transport: httpx.BaseTransport | None = None,
+    clock: Callable[[], float] | None = None,
+    sleep: Callable[[float], None] | None = None,
+    opener: Callable[[str], object] | None = None,
+) -> int:
     """``today`` is the day ``--check`` judges a rename's cutover against (UTC today by
-    default); it is a parameter so the cutover can be tested."""
+    default); it is a parameter so the cutover can be tested. ``transport``, ``clock``,
+    ``sleep`` and ``opener`` are the sign-in commands' HTTP transport, clock, device-code wait
+    and browser opener, for the same reason."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command in ("login", "logout", "whoami"):
+        from masterly.cli import _auth
+
+        if args.command == "login":
+            return _auth.run_login(
+                args, transport=transport, clock=clock, sleep=sleep, opener=opener
+            )
+        if args.command == "logout":
+            return _auth.run_logout(args)
+        return _auth.run_whoami(args, transport=transport, clock=clock)
     if args.command != "config" or args.config_command != "migrate":
         parser.print_help()
         return 2

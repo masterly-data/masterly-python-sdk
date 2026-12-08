@@ -305,9 +305,9 @@ class _EntraDelegatedCredential:
         self._clock = clock
         if store is None:
             # Imported here: the store imports this module, and keyring only when it is built.
-            from masterly._keyring_store import _KeyringTokenStore
+            from masterly._keyring_store import _entry_key, _KeyringTokenStore
 
-            store = _KeyringTokenStore(f"masterly:{base_url}:{self._tenant_id}", client_id)
+            store = _KeyringTokenStore(*_entry_key(base_url, self._tenant_id, client_id))
         self._store: _TokenStore = store
         self._lock = threading.Lock()
         self._endpoints: dict[str, str] | None = None
@@ -332,6 +332,17 @@ class _EntraDelegatedCredential:
                     tokens = self._refresh(http, endpoints["token_endpoint"], held.refresh_token)
                 else:
                     tokens = self._sign_in(http, endpoints)
+            self._store.save(tokens)
+            return AccessToken(tokens.access_token, tokens.expires_at)
+
+    def _sign_in_afresh(self) -> AccessToken:
+        """Run a new interactive sign-in even when a token set is held, and keep the result. The
+        held set is replaced only once the sign-in succeeds, so a failed one loses nothing."""
+        with self._lock:
+            with httpx.Client(
+                transport=self._transport, timeout=_TIMEOUT_SECONDS, follow_redirects=False
+            ) as http:
+                tokens = self._sign_in(http, self._discover(http))
             self._store.save(tokens)
             return AccessToken(tokens.access_token, tokens.expires_at)
 
