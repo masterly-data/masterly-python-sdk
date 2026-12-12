@@ -381,10 +381,12 @@ def test_the_source_hold_example_reports_ids_never_a_payload_value(
             for_service_account=lambda *a: real.for_service_account(*a, transport=transport)
         ),
     )
-    argv = ["--base-url", "https://masterly.test", "--token", "m2m:dev:svc"]
+    monkeypatch.setenv("MASTERLY_SERVICE_ACCOUNT_TOKEN", "m2m:dev:svc")
+    argv = ["--base-url", "https://masterly.test"]
     argv += ["--source", "src_01JB3X", "--supplier-no", "S1", "--iban", _IBAN]
     assert module.main(argv) == 0
 
+    assert all(r.headers["Authorization"] == "Bearer m2m:dev:svc" for r in seen)
     assert json.loads(seen[0].content)["records"] == [{"supplier_no": "S1", "iban": _IBAN}]
     assert [r.url.params.get("reason_code") for r in seen[1:]] == [
         "workflow:supplier-bank-change",
@@ -400,6 +402,36 @@ def test_the_source_hold_example_reports_ids_never_a_payload_value(
     for value in (_IBAN, "GB82", _REASON, "S1"):
         assert value not in printed.out and value not in printed.err
     assert all(_IBAN not in str(r.url) for r in seen)
+
+
+def test_the_source_hold_example_takes_its_token_only_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _example()
+
+    def connect(*_: object, **__: object) -> None:
+        pytest.fail("the example connected without a token from the environment")
+
+    monkeypatch.setattr(module, "Client", types.SimpleNamespace(for_service_account=connect))
+    argv = ["--base-url", "https://192.0.2.1", "--source", "src_01JB3X"]
+    argv += ["--supplier-no", "S1", "--iban", _IBAN]
+
+    # No token in the environment: the run stops before it connects and says what to set.
+    monkeypatch.delenv("MASTERLY_SERVICE_ACCOUNT_TOKEN", raising=False)
+    with pytest.raises(SystemExit) as missing:
+        module.main(argv)
+    assert missing.value.code == 2
+    assert "MASTERLY_SERVICE_ACCOUNT_TOKEN" in capsys.readouterr().err
+
+    # A token on the command line is refused rather than used, even with one in the
+    # environment, and the refusal does not repeat it.
+    monkeypatch.setenv("MASTERLY_SERVICE_ACCOUNT_TOKEN", "m2m:dev:env")
+    with pytest.raises(SystemExit) as on_argv:
+        module.main([*argv, "--token", "m2m:dev:argv"])
+    assert on_argv.value.code == 2
+    printed = capsys.readouterr()
+    assert "--token is not accepted" in printed.err
+    assert "m2m:dev:argv" not in printed.out + printed.err
 
 
 # --- the held-writes example ------------------------------------------------------------

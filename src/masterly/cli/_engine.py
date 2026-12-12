@@ -15,10 +15,16 @@ Two things about how it edits:
   round-trip parser (``ruamel.yaml``) preserves the first three; the indentation of block
   sequences — ``- item`` flush under its key, or indented two spaces as the product writes a
   pipeline file — is read off the file itself before it is re-emitted.
+
+A file name, and a key decoded from a YAML escape, is the repository's, not this command's, so
+nothing it prints lets one reach the terminal as a control character or a line of its own: a
+name with a character that is not printable is quoted as git quotes it, and the text of a note
+or a parser message has such characters escaped.
 """
 
 from __future__ import annotations
 
+import copy
 import difflib
 import io
 import os
@@ -71,12 +77,15 @@ class Change:
     def unified_diff(self) -> str:
         """The change as ``git diff`` would show it, so the terminal and the commit agree. A
         move is git's rename: the header, and a hunk only if the text changed with it."""
+        to_file = _quote_path(f"b/{self.path}")
         if self.moved_from is not None:
             same = self.after == self.before
+            from_file = _quote_path(f"a/{self.moved_from}")
             header = (
-                f"diff --git a/{self.moved_from} b/{self.path}\n"
+                f"diff --git {from_file} {to_file}\n"
                 f"similarity index {100 if same else 99}%\n"
-                f"rename from {self.moved_from}\nrename to {self.path}\n"
+                f"rename from {_quote_path(self.moved_from)}\n"
+                f"rename to {_quote_path(self.path)}\n"
             )
             if same:
                 return header
@@ -84,16 +93,16 @@ class Change:
                 difflib.unified_diff(
                     (self.before or "").splitlines(keepends=True),
                     self.after.splitlines(keepends=True),
-                    fromfile=f"a/{self.moved_from}",
-                    tofile=f"b/{self.path}",
+                    fromfile=from_file,
+                    tofile=to_file,
                 )
             )
         before = self.before.splitlines(keepends=True) if self.before is not None else []
         lines = difflib.unified_diff(
             before,
             self.after.splitlines(keepends=True),
-            fromfile=f"a/{self.path}" if self.before is not None else "/dev/null",
-            tofile=f"b/{self.path}",
+            fromfile=_quote_path(f"a/{self.path}") if self.before is not None else "/dev/null",
+            tofile=to_file,
         )
         return "".join(lines)
 
@@ -134,7 +143,7 @@ def plan(root: Path, *, to_version: int | None = None) -> Plan:
     yaml = _load_yaml()
     root = root.resolve()
     if not root.is_dir():
-        raise MigrateError(f"{root} is not a directory")
+        raise MigrateError(f"{_quote_path(str(root))} is not a directory")
     _guard(root, root / SCHEMA_VERSION_FILE)
     declared_value, declared = _declared_version(root, yaml)
     from_version = _resolve_version(declared_value)
@@ -152,7 +161,7 @@ def plan(root: Path, *, to_version: int | None = None) -> Plan:
     documents, skipped = _scan(root)
     if not documents and not skipped and not declared and not (root / "modules.yaml").is_file():
         raise MigrateError(
-            f"{root} does not look like a Masterly configuration repository: no "
+            f"{_quote_path(str(root))} does not look like a Masterly configuration repository: no "
             f"{SCHEMA_VERSION_FILE}, no modules.yaml and no configuration directory"
         )
     try:
@@ -206,10 +215,14 @@ def write(plan_: Plan) -> None:
             with target.open("xb") as handle:
                 handle.write(data)
         except FileExistsError as exc:
-            raise MigrateError(f"{change.path} appeared since the plan; not moved") from exc
+            raise MigrateError(
+                f"{_quote_path(change.path)} appeared since the plan; not moved"
+            ) from exc
         # target is under the root the user named on the command line, and _guard checked it
         if target.read_bytes() != data:  # pragma: no cover - a disk that reads back differently
-            raise MigrateError(f"{change.path} did not read back as written; kept the source")
+            raise MigrateError(
+                f"{_quote_path(change.path)} did not read back as written; kept the source"
+            )
         _guard(root, source)
         source.unlink()
         parent = source.parent
@@ -253,7 +266,7 @@ def describe(plan_: Plan, migrations: list[Migration] | None = None) -> str:
     notes = [(change.path, note) for change in plan_.changes for note in change.notes]
     if notes:
         lines.append("Not done mechanically — review by hand:")
-        lines.extend(f"  {path}: {note}" for path, note in notes)
+        lines.extend(f"  {_quote_path(path)}: {_printable(note)}" for path, note in notes)
     return "\n".join(lines) + skipped
 
 
@@ -261,11 +274,76 @@ def _describe_skipped(plan_: Plan) -> str:
     if not plan_.skipped:
         return ""
     lines = ["Skipped — a symbolic link, so the migration neither reads nor writes it:"]
-    lines.extend(f"  {path}" for path in plan_.skipped)
+    lines.extend(f"  {_quote_path(path)}" for path in plan_.skipped)
     return "\n" + "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------------------------
+
+
+_C_ESCAPES = {
+    "\a": "\\a",
+    "\b": "\\b",
+    "\t": "\\t",
+    "\n": "\\n",
+    "\v": "\\v",
+    "\f": "\\f",
+    "\r": "\\r",
+    '"': '\\"',
+    "\\": "\\\\",
+}
+
+
+def _quote_path(path: str) -> str:
+    """``path`` to print, as git prints a name: unchanged when every character in it is
+    printable, otherwise in double quotes, with C escapes for the usual controls, ``\\"`` and
+    ``\\\\``, and the bytes of any other character that is not printable in octal. A file name
+    is the repository's, so this keeps one from reaching the terminal as an escape sequence or
+    from starting a line of its own."""
+    if path.isprintable():
+        return path
+    quoted: list[str] = []
+    for char in path:
+        if char in _C_ESCAPES:
+            quoted.append(_C_ESCAPES[char])
+        elif char.isprintable():
+            quoted.append(char)
+        else:
+            try:
+                data = os.fsencode(char)  # a byte os.walk could not decode comes back as itself
+            except UnicodeEncodeError:
+                data = char.encode("utf-8", "surrogatepass")
+            quoted.append("".join(f"\\{byte:03o}" for byte in data))
+    return '"' + "".join(quoted) + '"'
+
+
+def _printable(text: str) -> str:
+    """``text`` with every character that is not printable written as its escape (``\\x1b``,
+    ``\\n``, ``\\u202e``): a note quotes keys the parser decoded from YAML escapes, which can hold
+    any character."""
+    if text.isprintable():
+        return text
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
+
+
+def _parse_failure(exc: Exception) -> str:
+    """The parser's message for ``exc``, safe to print. The parser's own sentences quote keys and
+    values it decoded (a duplicate key, say), so each of those is escaped whole, line breaks
+    included; the message keeps its own lines, and each of those is made printable as well."""
+    shown: Exception = exc
+    fields = {
+        name: value
+        for name in ("context", "problem")
+        if isinstance(value := getattr(exc, name, None), str)
+    }
+    if fields:
+        try:
+            shown = copy.copy(exc)
+            for name, value in fields.items():
+                setattr(shown, name, _printable(value))
+        except Exception:  # noqa: BLE001 - an exception that does not copy is escaped whole
+            return _printable(str(exc))
+    return "\n".join(_printable(line) for line in str(shown).split("\n"))
 
 
 def _load_yaml() -> Any:
@@ -292,7 +370,7 @@ def _declared_version(root: Path, yaml: Any) -> tuple[Any, bool]:
     try:
         loaded = yaml.load(path.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001 - every parser fault reads the same to the user
-        raise MigrateError(f"{SCHEMA_VERSION_FILE} does not parse: {exc}") from exc
+        raise MigrateError(f"{SCHEMA_VERSION_FILE} does not parse: {_parse_failure(exc)}") from exc
     if loaded is None:
         return None, True
     if not hasattr(loaded, "get"):
@@ -324,16 +402,17 @@ def _guard(root: Path, path: Path) -> None:
     between it and ``root``, or one that resolves outside ``root``. Components that do not
     exist yet are fine. Called again right before each change, since a plan can go stale."""
     relative = path.relative_to(root)
+    shown = _quote_path(relative.as_posix())
     current = root
     for part in relative.parts:
         current = current / part
         if current.is_symlink():
             raise MigrateError(
-                f"{relative.as_posix()} is, or sits behind, a symbolic link; "
+                f"{shown} is, or sits behind, a symbolic link; "
                 "the migration does not read or write through links"
             )
     if not path.resolve().is_relative_to(root):
-        raise MigrateError(f"{relative.as_posix()} resolves outside the repository")
+        raise MigrateError(f"{shown} resolves outside the repository")
 
 
 def _documents(root: Path) -> list[tuple[str, str]]:
@@ -409,7 +488,7 @@ def _moves(
         before = (root / relative).read_bytes().decode("utf-8", errors="replace")
         if (root / target).exists():
             note = (
-                f"{target} already exists, so this file was not moved and nothing was "
+                f"{_quote_path(target)} already exists, so this file was not moved and nothing was "
                 "overwritten; the server reads a list under both directories as a lint "
                 "error — merge the two by hand and delete one"
             )
@@ -434,7 +513,9 @@ def _rename_field_in(
     try:
         document = yaml.load(text)
     except Exception as exc:  # noqa: BLE001 - every parser fault reads the same to the user
-        raise MigrateError(f"{relative} does not parse as YAML: {exc}") from exc
+        raise MigrateError(
+            f"{_quote_path(relative)} does not parse as YAML: {_parse_failure(exc)}"
+        ) from exc
     notes: list[str] = []
     changed = _rename_fields(document, rule, "", notes)
     if not changed and not notes:
@@ -475,7 +556,9 @@ def _apply_steps(
     try:
         document = yaml.load(text)
     except Exception as exc:  # noqa: BLE001 - every parser fault reads the same to the user
-        raise MigrateError(f"{path} does not parse as YAML: {exc}") from exc
+        raise MigrateError(
+            f"{_quote_path(path)} does not parse as YAML: {_parse_failure(exc)}"
+        ) from exc
     if document is None or not hasattr(document, "keys"):
         return text, []  # an empty or non-mapping file is the linter's to report
     notes: list[str] = []

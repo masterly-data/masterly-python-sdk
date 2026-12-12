@@ -809,3 +809,140 @@ def test_a_move_source_or_target_swapped_for_a_link_after_the_plan_is_refused(
         _engine.write(planned)
     assert sorted(p.name for p in outside.iterdir()) == ["secret.yaml"]
     assert source.is_file()
+
+
+# ---------------------------------------------------------------------------------------------
+# File names, and keys decoded from YAML escapes, are the repository's. Printed, none of them
+# reaches the terminal as a control character or starts a line of its own (where CI reads a
+# line beginning `::` as a workflow command). Names are quoted as git quotes them.
+
+_HOSTILE = "a\x1b[2J\n::error::forged‮.yaml"
+_HOSTILE_QUOTED = "a\\033[2J\\n::error::forged\\342\\200\\256.yaml"
+
+
+def _assert_inert(text: str) -> None:
+    lines = text.split("\n")
+    assert [line for line in lines if not line.isprintable()] == []
+    assert not any(line.lstrip().startswith("::") for line in lines)
+
+
+def test_a_file_name_with_control_characters_is_quoted_as_git_quotes_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _write_repo(
+        tmp_path,
+        {
+            "masterly.yaml": "schema_version: 1\n",
+            f"reference/{_HOSTILE}": _COUNTRIES,
+            f"rules/data-quality/{_HOSTILE}": _RULE,
+        },
+    )
+    assert main(["config", "migrate", str(root), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+
+    _assert_inert(out)
+    assert (
+        f'diff --git "a/reference/{_HOSTILE_QUOTED}" "b/code-lists/{_HOSTILE_QUOTED}"\n'
+        "similarity index 100%\n"
+        f'rename from "reference/{_HOSTILE_QUOTED}"\n'
+        f'rename to "code-lists/{_HOSTILE_QUOTED}"\n'
+    ) in out
+    assert (
+        f'--- "a/rules/data-quality/{_HOSTILE_QUOTED}"\n'
+        f'+++ "b/rules/data-quality/{_HOSTILE_QUOTED}"\n'
+    ) in out
+
+
+def test_a_printable_file_name_prints_as_it_did(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name = 'a "b" \\c é.yaml'
+    root = _write_repo(
+        tmp_path, {"masterly.yaml": "schema_version: 1\n", f"reference/{name}": _COUNTRIES}
+    )
+    assert main(["config", "migrate", str(root), "--dry-run"]) == 0
+    assert (
+        f"diff --git a/reference/{name} b/code-lists/{name}\n"
+        "similarity index 100%\n"
+        f"rename from reference/{name}\nrename to code-lists/{name}\n"
+    ) in capsys.readouterr().out
+
+
+def test_skipped_links_notes_and_refusals_print_names_and_decoded_keys_escaped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _write_repo(
+        tmp_path / "repo",
+        {
+            "masterly.yaml": "schema_version: 1\n",
+            # a key spelled with YAML escapes decodes to ESC and a line break
+            f"rules/data-quality/{_HOSTILE}": (
+                '"\\e[2J\\n::error::key":\n'
+                "  kind: in_reference\n"
+                "  reference_list: countries\n"
+                "  code_list: countries\n"
+            ),
+        },
+    )
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("name: x\n", encoding="utf-8")
+    _link(root / f"data-models/{_HOSTILE}", outside)
+
+    assert main(["config", "migrate", str(root), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    _assert_inert(out)
+    assert (
+        f'  "rules/data-quality/{_HOSTILE_QUOTED}": \\x1b[2J\\n::error::key carries both '
+        "'reference_list' and 'code_list'"
+    ) in out
+    assert f'  "data-models/{_HOSTILE_QUOTED}"\n' in out
+
+    _link(root / f"code-lists/{_HOSTILE}", outside)
+    with pytest.raises(_engine.MigrateError) as refused:
+        _engine._guard(root, root / f"code-lists/{_HOSTILE}")
+    _assert_inert(str(refused.value))
+    assert str(refused.value).startswith(f'"code-lists/{_HOSTILE_QUOTED}" is, or sits behind')
+
+
+def test_a_parse_error_escapes_the_keys_it_quotes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    duplicate = '"\\e[31m\\n::error::dup": 1\n"\\e[31m\\n::error::dup": 2\n'
+    root = _write_repo(tmp_path, {"masterly.yaml": duplicate})
+    assert main(["config", "migrate", str(root)]) == 2
+    err = capsys.readouterr().err
+    _assert_inert(err)
+    assert "masterly.yaml does not parse" in err
+    assert 'found duplicate key "\\x1b[31m\\n::error::dup" with value "2"' in err
+
+    rule = f"rules/data-quality/{_HOSTILE}"
+    root = _write_repo(
+        tmp_path / "other",
+        {"masterly.yaml": "schema_version: 1\n", rule: "reference_list: x\n" + duplicate},
+    )
+    assert main(["config", "migrate", str(root)]) == 2
+    err = capsys.readouterr().err
+    _assert_inert(err)
+    assert f'"rules/data-quality/{_HOSTILE_QUOTED}" does not parse as YAML' in err
+    assert 'found duplicate key "\\x1b[31m\\n::error::dup"' in err
+
+
+def test_quoting_and_escaping_cover_every_character_that_is_not_printable() -> None:
+    assert _engine._quote_path("data-models/é ü.yaml") == "data-models/é ü.yaml"
+    assert _engine._quote_path('x\t"\\\x7f.yaml') == '"x\\t\\"\\\\\\177.yaml"'
+    undecodable = b"bad\xff.yaml".decode("utf-8", "surrogateescape")  # as os.walk yields it
+    assert _engine._quote_path(undecodable) == '"bad\\377.yaml"'
+
+    assert _engine._printable("plain — text") == "plain — text"
+    assert _engine._printable("a\x1bb\nc‮d") == "a\\x1bb\\nc\\u202ed"
+
+    class Uncopyable(Exception):
+        def __init__(self, *, problem: str) -> None:
+            super().__init__()
+            self.problem = problem
+
+        def __str__(self) -> str:
+            return self.problem
+
+    assert _engine._parse_failure(Uncopyable(problem="a\n::b")) == "a\\n::b"
+    assert _engine._parse_failure(ValueError("one\ntwo\x1b")) == "one\ntwo\\x1b"

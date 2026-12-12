@@ -235,13 +235,14 @@ and the script prints the workflow instance that may still reject it. Without a 
 simply applies.
 
 ```bash
-uv run examples/held_writes.py --base-url … --token "$MASTERLY_TOKEN" \
+uv run examples/held_writes.py --base-url … \
     --environment env_prod_eu --model Supplier --values '{"supplier_no": "S1"}'
 ```
 
-It needs **0.9.0 or later** and a session token: pending changes and workflows are a person's
-reads. `tests/test_held_writes.py` and `tests/test_workflow_review.py` run it against a mock of
-each answer.
+It needs **0.9.0 or later** and a session token in `MASTERLY_TOKEN`: pending changes and
+workflows are a person's reads. `--token` still works, but a command line is visible to every
+user on the host, so the variable is the way to pass it. `tests/test_held_writes.py` and
+`tests/test_workflow_review.py` run it against a mock of each answer.
 
 # Source records a workflow holds
 
@@ -254,10 +255,16 @@ only the quarantine ids and the workflow key, never the payload or the `reason`,
 value. Without a source gate both lists stay empty.
 
 ```bash
-uv run examples/source_hold.py --base-url … --token "$MASTERLY_SERVICE_ACCOUNT_TOKEN" \
+# MASTERLY_SERVICE_ACCOUNT_TOKEN is exported by the job's environment or secret store
+uv run examples/source_hold.py --base-url … \
     --source src_… --supplier-no S1 --iban GB82WEST12345698765432 \
     --workflow supplier-bank-change
 ```
+
+The script reads the service account's token from `MASTERLY_SERVICE_ACCOUNT_TOKEN` and refuses
+`--token`: a process's command line is visible to every other user on the host, and this is a
+script meant to run unattended on integration servers. It stops before connecting when the
+variable is not set.
 
 `GB82WEST12345698765432` is the IBAN standard's own example account. The script needs **0.9.0
 or later**, an install on API 0.136.0 or later, and a service account whose `ingest` scope

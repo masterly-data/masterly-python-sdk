@@ -11,19 +11,26 @@ The script connects as a service account — the persona a scheduled integration
 prints only counts, quarantine ids and the workflow key: a quarantine row carries the payload
 as it arrived and a ``reason`` that names the value, and neither belongs in a log.
 
+The token is read from the ``MASTERLY_SERVICE_ACCOUNT_TOKEN`` environment variable, never from
+the command line: a process's arguments are visible to every other user on the host.
+
     # from this checkout: uv run examples/source_hold.py …
     # anywhere else:      uv run --with 'masterly>=0.9.0' source_hold.py …
     # GB82WEST12345698765432 is the IBAN standard's own example account, not a real one.
+    # MASTERLY_SERVICE_ACCOUNT_TOKEN is exported by the job's environment or secret store.
     uv run examples/source_hold.py --base-url http://localhost:8001 \
-        --token "$MASTERLY_SERVICE_ACCOUNT_TOKEN" --source src_erp --model Supplier \
+        --source src_erp --model Supplier \
         --supplier-no S1 --iban GB82WEST12345698765432 --workflow supplier-bank-change
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 
 from masterly import Client, QuarantineReason
+
+_CREDENTIAL_VAR = "MASTERLY_SERVICE_ACCOUNT_TOKEN"
 
 
 def deliver(
@@ -54,16 +61,27 @@ def deliver(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0] if __doc__ else None,
+        epilog=f"The service-account token is read from {_CREDENTIAL_VAR}, never from the "
+        "command line, where other users on the host can read it.",
+    )
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--token", required=True, help="a service-account token")
     parser.add_argument("--source", required=True, help="the source id (src_…) to deliver to")
     parser.add_argument("--model", help="the Source's target, when it has several")
     parser.add_argument("--supplier-no", required=True)
     parser.add_argument("--iban", required=True)
     parser.add_argument("--workflow", default="supplier-bank-change", help="the gate's key")
+    # Recognised only so it is refused without repeating the value, which argparse's own
+    # error for an unknown argument would print.
+    parser.add_argument("--token", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    with Client.for_service_account(args.base_url, args.token) as client:
+    if args.token is not None:
+        parser.error(f"--token is not accepted: export {_CREDENTIAL_VAR} instead")
+    token = os.environ.get(_CREDENTIAL_VAR)
+    if not token:
+        parser.error(f"set {_CREDENTIAL_VAR} to a service-account token")
+    with Client.for_service_account(args.base_url, token) as client:
         deliver(
             client,
             args.source,

@@ -9,7 +9,9 @@ configured, the write applies and this script simply says so.
 
     # from this checkout: uv run examples/held_writes.py …
     # anywhere else:      uv run --with 'masterly>=0.9.0' held_writes.py …
-    uv run examples/held_writes.py --base-url http://localhost:8001 --token "$TOKEN" \
+    # the session token is read from MASTERLY_TOKEN: a command line is visible to every user on
+    # the host, so keep the token off it
+    uv run examples/held_writes.py --base-url http://localhost:8001 \
         --environment env_prod_eu --model Supplier --values '{"supplier_no": "S1"}'
 """
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from typing import Any
 
 from masterly import ChangePending, Client, WriteResult
@@ -61,11 +64,18 @@ def author(client: Client, model: str, values: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--token", required=True, help="a session token")
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("MASTERLY_TOKEN"),
+        help="a session token (env: MASTERLY_TOKEN). Prefer the variable: other users on the "
+        "host can read a command line",
+    )
     parser.add_argument("--environment", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--values", required=True, help="the record's values, as JSON")
     args = parser.parse_args(argv)
+    if not args.token:
+        parser.error("set MASTERLY_TOKEN to a session token")
     with Client(args.base_url, args.token, args.environment) as client:
         author(client, args.model, json.loads(args.values))
     return 0
