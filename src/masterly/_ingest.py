@@ -644,6 +644,7 @@ class SourcesApi:
         Raises :class:`TimeoutError` when it has not ended within ``timeout`` seconds. The
         load carries on; waiting is only a read. Both token personas.
         """
+        _id_path(load_id, "load_id")  # refused before a Source name is looked up
         source_id = self._resolve(source)
         return poll(
             lambda: self.get_load(source_id, load_id),
@@ -881,7 +882,7 @@ class FullLoad:
         try:
             # Not keyed: the platform takes no Idempotency-Key here, because a repeat cannot
             # complete a load twice — it is refused with INGEST_LOAD_NOT_OPEN.
-            self._client._request("POST", f"{self._path}/{load_id}:complete")
+            self._client._request("POST", f"{self._path}/{_id_path(load_id, 'load_id')}:complete")
         except BaseException:
             self._abandon(load_id, quiet=True)
             raise
@@ -895,7 +896,7 @@ class FullLoad:
 
     def _abandon(self, load_id: str, *, quiet: bool) -> None:
         try:
-            self._client._request("POST", f"{self._path}/{load_id}:abandon")
+            self._client._request("POST", f"{self._path}/{_id_path(load_id, 'load_id')}:abandon")
         except Exception:
             if not quiet:
                 raise

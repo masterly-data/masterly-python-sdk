@@ -125,6 +125,26 @@ def test_a_full_load_keeps_a_crafted_source_id_inside_its_segment() -> None:
     ]
 
 
+def test_a_full_load_encodes_the_load_id_the_server_issued() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/v1/ingest":
+            return httpx.Response(202, json={"job_id": "job_1"})
+        return httpx.Response(200, json={"load_id": "load/../1?x", "status": "completed"})
+
+    with _client(handler).sources.full_load("src_a") as load:
+        load.send([{"id": "1"}])
+
+    assert [(r.method, r.url.raw_path) for r in seen] == [
+        ("POST", b"/v1/sources/src_a/loads"),
+        ("POST", b"/v1/ingest"),
+        ("POST", b"/v1/sources/src_a/loads/load%2F..%2F1%3Fx:complete"),
+        ("GET", b"/v1/sources/src_a/loads/load%2F..%2F1%3Fx"),
+    ]
+
+
 @pytest.mark.parametrize("bad", ["", ".", ".."])
 def test_an_id_that_is_not_one_segment_is_refused_before_anything_is_sent(bad: str) -> None:
     sources = _client(_never).sources
@@ -134,3 +154,5 @@ def test_an_id_that_is_not_one_segment_is_refused_before_anything_is_sent(bad: s
         sources.history("src_a", bad)
     with pytest.raises(ValueError, match="load_id is an id"):
         sources.get_load("src_a", bad)
+    with pytest.raises(ValueError, match="load_id is an id"):
+        sources.wait_for_load("ERP", bad)  # a name: refused before it is looked up
