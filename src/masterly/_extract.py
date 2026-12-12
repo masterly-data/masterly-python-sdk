@@ -11,7 +11,7 @@ from collections.abc import Iterator, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from masterly._paging import all_items
+from masterly._paging import all_items, path_segment
 
 if TYPE_CHECKING:  # pandas stays optional at runtime
     import pandas
@@ -146,6 +146,10 @@ class ProductsApi:
         product_id: str = matches[0]["product_id"]
         return product_id
 
+    def _segment(self, product: str) -> str:
+        """The product's id, for a product id or name, as one encoded path segment."""
+        return path_segment(self._resolve(product), "data product")
+
     def read(
         self,
         product: str,
@@ -193,8 +197,7 @@ class ProductsApi:
         that predates the ``:read`` endpoint.
         """
         as_of_value = _as_of(as_of)  # first: a naive datetime must fail before any request
-        product_id = self._resolve(product)
-        path = f"/v1/consume/products/{product_id}"
+        path = f"/v1/consume/products/{self._segment(product)}"
         if filters:
             body: dict[str, Any] = {**params, "filters": filters}
             if fields:
@@ -211,8 +214,8 @@ class ProductsApi:
     def changes(self, product: str, cursor: str | None = None) -> ChangeFeed:
         """Changes since ``cursor`` (or from the beginning). Persist ``feed.cursor``, an
         opaque token: pass it back unchanged, and never parse it."""
-        product_id = self._resolve(product)
-        return ChangeFeed(self._client, f"/v1/consume/products/{product_id}/changes", cursor)
+        path = f"/v1/consume/products/{self._segment(product)}/changes"
+        return ChangeFeed(self._client, path, cursor)
 
 
 class GoldenApi:

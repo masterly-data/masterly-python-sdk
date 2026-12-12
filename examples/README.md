@@ -122,16 +122,15 @@ uv run examples/demo_data.py --base-url … --dev-login … --models customer --
 # messier data, for the stewardship queues
 uv run examples/demo_data.py --base-url … --dev-login … --defect-rate 0.2 --duplicate-rate 0.3
 
-# configuration already exists — just deliver more records
-uv run examples/demo_data.py --base-url … --token "$MASTERLY_TOKEN" --no-bootstrap
+# configuration already exists — just deliver more records (the token is in MASTERLY_TOKEN)
+uv run examples/demo_data.py --base-url … --no-bootstrap
 
 # ingest into a model of your own, generated from its live definition
-uv run examples/demo_data.py --base-url … --token "$MASTERLY_TOKEN" \
-    --model "Customer 360" --source crm --records 500
+uv run examples/demo_data.py --base-url … --model "Customer 360" --source crm --records 500
 
 # as a machine — a service account, delivering into the Sources its scope names
-uv run examples/demo_data.py --base-url … \
-    --service-account-token "$MASTERLY_SERVICE_ACCOUNT_TOKEN" --source-id crm=src_7f3c9a
+# (the token is in MASTERLY_SERVICE_ACCOUNT_TOKEN)
+uv run examples/demo_data.py --base-url … --source-id crm=src_7f3c9a
 ```
 
 `--model` reads the model's definition from the install and invents values that fit it —
@@ -144,8 +143,9 @@ says so and leaves the attribute empty rather than quarantining every record.
 
 - `--dev-login EMAIL` mints a session on installs running the **dev identity binding**
   (local development, the demo install). It sends the credential as `dev:<email>`.
-- `--token` (or `MASTERLY_TOKEN`) takes a session token from any install — use this on
-  Stytch or OIDC bindings. Issue one from the app you are signed in to, as described under
+- `MASTERLY_TOKEN` (or `--token`) takes a session token from any install — use this on
+  Stytch or OIDC bindings. Prefer the variable: a command line is visible to every other
+  user on the host. Issue one from the app you are signed in to, as described under
   [A session token](../README.md#a-session-token): it is a session, not a long-lived
   credential, so it expires an hour after it is issued. A run that outlives it stops with a
   `401`; rerun with a fresh token — re-delivery upserts by source key, so nothing doubles.
@@ -158,7 +158,7 @@ Bootstrapping needs `workspace:create`, `domain:create`, `data-model:create`,
 
 ### Running it as a machine
 
-`--service-account-token` (or `MASTERLY_SERVICE_ACCOUNT_TOKEN`) runs the seeder as a
+`MASTERLY_SERVICE_ACCOUNT_TOKEN` (or `--service-account-token`) runs the seeder as a
 **service account** rather than as a person — a scheduled top-up, or a pipeline that keeps a
 demo Environment stocked without anybody's session sitting in it. See [Two token
 personas](../README.md#two-token-personas) for what a service account is and how one is
@@ -170,9 +170,9 @@ says so. And because a service account cannot list an Environment, it is handed 
 ids its `ingest` scope names:
 
 ```bash
+# MASTERLY_SERVICE_ACCOUNT_TOKEN holds the service account's token
 uv run examples/demo_data.py \
     --base-url https://app.example.com \
-    --service-account-token "$MASTERLY_SERVICE_ACCOUNT_TOKEN" \
     --source-id crm=src_7f3c9a --source-id erp=src_31b8d2 \
     --customers 300
 ```

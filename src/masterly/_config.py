@@ -33,7 +33,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from masterly._paging import all_items, resolve
+from masterly._paging import all_items, path_segment, resolve
 from masterly._precondition import Precondition
 
 if TYPE_CHECKING:
@@ -118,9 +118,7 @@ class DataModelsApi:
 
         Its ``version`` is the revision to send back as ``if_match`` when you write.
         """
-        got: dict[str, Any] = self._client._request(
-            "GET", f"/v1/data-models/{self._resolve(model)}"
-        )
+        got: dict[str, Any] = self._client._request("GET", self._path(model))
         return got
 
     def create(
@@ -185,7 +183,7 @@ class DataModelsApi:
         if tags is not None:
             body["tags"] = list(tags)
         updated: dict[str, Any] = self._client._request(
-            "PATCH", f"/v1/data-models/{self._resolve(model)}", json=body, if_match=if_match
+            "PATCH", self._path(model), json=body, if_match=if_match
         )
         return updated
 
@@ -200,13 +198,17 @@ class DataModelsApi:
         """
         published: dict[str, Any] = self._client._request(
             "POST",
-            f"/v1/data-models/{self._resolve(model)}:publish",
+            f"{self._path(model)}:publish",
             json={"allow_breaking": allow_breaking},
         )
         return published
 
     def _resolve(self, model: str) -> str:
         return resolve(self.list(), model, id_field="model_id", prefix="dm_", kind="data model")
+
+    def _path(self, model: str) -> str:
+        """The model's path, ``/v1/data-models/{id}``, for a model id or name."""
+        return f"/v1/data-models/{path_segment(self._resolve(model), 'data model')}"
 
 
 class ConfigApi:
@@ -319,7 +321,8 @@ class ConfigApi:
             "dry_run": if_match is None,
             "allow_breaking": allow_breaking,
         }
-        return self._apply("POST", f"/v1/environments/{target}/config:promote-from", body, if_match)
+        path = f"/v1/environments/{path_segment(target, 'environment id')}/config:promote-from"
+        return self._apply("POST", path, body, if_match)
 
     def _apply(
         self,

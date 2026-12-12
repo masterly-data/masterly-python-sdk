@@ -25,9 +25,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
-from urllib.parse import quote
 
-from masterly._paging import all_items
+from masterly._paging import all_items, path_segment
 
 if TYPE_CHECKING:
     from masterly._client import Client
@@ -297,7 +296,7 @@ class PendingChangesApi:
         what it ``proposed``, and the ``workflow_instance_id`` deciding it."""
         self._client._require_session("reading a pending change", _SESSION_REMEDY)
         change: dict[str, Any] = self._client._request(
-            "GET", f"/v1/pending-changes/{quote(pending_change_id, safe='')}"
+            "GET", f"/v1/pending-changes/{path_segment(pending_change_id, 'pending_change_id')}"
         )
         return change
 
@@ -324,7 +323,7 @@ class WorkflowsApi:
         ``definition`` (trigger and steps)."""
         self._client._require_session("reading a workflow", _SESSION_REMEDY)
         workflow: dict[str, Any] = self._client._request(
-            "GET", f"/v1/workflows/{quote(key, safe='')}"
+            "GET", f"/v1/workflows/{path_segment(key, 'workflow key')}"
         )
         return workflow
 
@@ -347,6 +346,6 @@ class WorkflowsApi:
         if note is not None:
             body["note"] = note
         answer: dict[str, Any] = self._client._request(
-            "POST", f"/v1/workflows/{quote(key, safe='')}:start", json=body
+            "POST", f"/v1/workflows/{path_segment(key, 'workflow key')}:start", json=body
         )
         return WorkflowStartResult.of(answer)

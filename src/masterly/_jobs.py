@@ -11,6 +11,8 @@ import time
 from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING, Any
 
+from masterly._paging import path_segment
+
 if TYPE_CHECKING:
     from masterly._client import Client
 
@@ -65,7 +67,9 @@ class JobsApi:
         persona first, so the call starts working on a service account the day the platform
         lets that persona read its own jobs, with no client upgrade.
         """
-        job: dict[str, Any] = self._client._request("GET", f"/v1/jobs/{job_id}")
+        job: dict[str, Any] = self._client._request(
+            "GET", f"/v1/jobs/{path_segment(job_id, 'job_id')}"
+        )
         return job
 
     def wait(

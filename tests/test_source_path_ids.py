@@ -148,11 +148,11 @@ def test_a_full_load_encodes_the_load_id_the_server_issued() -> None:
 @pytest.mark.parametrize("bad", ["", ".", ".."])
 def test_an_id_that_is_not_one_segment_is_refused_before_anything_is_sent(bad: str) -> None:
     sources = _client(_never).sources
-    with pytest.raises(ValueError, match="record_id is an id"):
+    with pytest.raises(ValueError, match="is not a valid record_id"):
         sources.restore("src_a", bad)
-    with pytest.raises(ValueError, match="record_id is an id"):
+    with pytest.raises(ValueError, match="is not a valid record_id"):
         sources.history("src_a", bad)
-    with pytest.raises(ValueError, match="load_id is an id"):
+    with pytest.raises(ValueError, match="is not a valid load_id"):
         sources.get_load("src_a", bad)
-    with pytest.raises(ValueError, match="load_id is an id"):
+    with pytest.raises(ValueError, match="is not a valid load_id"):
         sources.wait_for_load("ERP", bad)  # a name: refused before it is looked up
