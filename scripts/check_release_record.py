@@ -36,7 +36,6 @@ Run:
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import subprocess
 import sys
@@ -45,9 +44,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-RELEASING_PATH = Path(os.environ.get("RELEASE_RECORD_PATH", REPO_ROOT / "RELEASING.md"))
-PYPROJECT_PATH = Path(os.environ.get("RELEASE_PYPROJECT_PATH", REPO_ROOT / "pyproject.toml"))
-GIT_ROOT = Path(os.environ.get("RELEASE_GIT_ROOT", REPO_ROOT))
+# Fixed to this repository, with no override: a passing run always checked these files.
+RELEASING_PATH = REPO_ROOT / "RELEASING.md"
+PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
+GIT_ROOT = REPO_ROOT
 
 # The fenced region of RELEASING.md that holds the versions published before this repository
 # existed. Comment markers rather than a heading: a heading is prose and gets reworded, and a
