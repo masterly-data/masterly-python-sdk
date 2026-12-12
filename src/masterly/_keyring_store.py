@@ -3,8 +3,9 @@
 :class:`_KeyringTokenStore` is the store :class:`~masterly._delegated.EntraDeviceCodeCredential`
 uses when it is given none. It holds the whole token set in memory, and keeps only the refresh
 token in the credential store, as a small JSON object under one entry: the service names the
-Masterly install and the Entra tenant, and the username is the client id, so no two installs or
-client apps share a sign-in. A credential in a new process reads that entry and refreshes, instead
+Masterly install and the Entra tenant (and the authority host, when it is not the default), and
+the username is the client id, so no two installs, client apps or authority hosts share a
+sign-in. A credential in a new process reads that entry and refreshes, instead
 of asking the person to sign in again. The access and ID tokens are never written: they are not
 needed to skip a sign-in, and Windows Credential Manager refuses an entry much over 2.5 KB.
 
@@ -29,7 +30,7 @@ import warnings
 from typing import Any
 
 from masterly._delegated import _MemoryTokenStore, _TokenSet
-from masterly._entra import _tenant
+from masterly._entra import _DEFAULT_AUTHORITY_HOST, _authority_host, _tenant
 
 _FORMAT_VERSION = 1
 _INSTALL_HINT = "pip install 'masterly[auth]'"
@@ -51,15 +52,30 @@ class _ProcessOnlyWarning(UserWarning):
     """The sign-in is kept in this process only, because no operating-system store will keep it."""
 
 
-def _entry_key(base_url: str, tenant_id: str, client_id: str) -> tuple[str, str]:
-    """The entry's service and username for one install, tenant and client app. The credentials
-    and the command line both address the entry through this."""
+def _entry_key(
+    base_url: str,
+    tenant_id: str,
+    client_id: str,
+    authority_host: str = _DEFAULT_AUTHORITY_HOST,
+) -> tuple[str, str]:
+    """The entry's service and username for one install, tenant and client app, signed in at one
+    authority host. The credentials and the command line both address the entry through this.
+
+    A refresh token goes back only to the authority host that issued it: a credential pinned to
+    another host must not find, and send there, a sign-in made at this one. A sign-in at the
+    default host keeps the service name it always had; one at another host is kept under a
+    service name that names that host."""
     base_url = base_url.rstrip("/")
     if not base_url:
         raise ValueError("base_url is required")
     if not client_id:
         raise ValueError("client_id is required")
-    return f"masterly:{base_url}:{_tenant(tenant_id)}", client_id
+    host = _authority_host(authority_host)
+    if host == _DEFAULT_AUTHORITY_HOST:
+        return f"masterly:{base_url}:{_tenant(tenant_id)}", client_id
+    # `masterly@` never begins the default form, and a host holds no `:`, so no two hosts, and
+    # no host and the default, can name the same entry.
+    return f"masterly@{host}:{base_url}:{_tenant(tenant_id)}", client_id
 
 
 def _import_keyring() -> Any:

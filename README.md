@@ -149,7 +149,9 @@ Your sign-in is kept in the operating system's credential store — the macOS Ke
 Credential Manager, or the Secret Service on Linux — never in a project file or any other file
 the SDK writes. Only the refresh token is kept there, under the install, the tenant and the client id, so
 the next run refreshes instead of asking you to sign in again, and no other install or app
-shares it. A refresh token Entra refuses is deleted, and the next request asks you to sign in.
+shares it. A credential given another `authority_host=` keeps its sign-in under an entry of its
+own, so a refresh token is only ever sent back to the authority host that issued it.
+A refresh token Entra refuses is deleted, and the next request asks you to sign in.
 The SDK keeps it only in a store keyring itself ships (the macOS Keychain, Windows Credential
 Manager, the Secret Service, libsecret or KWallet). A keyring backend not in that list is not
 used, even when chosen with `PYTHON_KEYRING_BACKEND`, and nor is a chain with one in it.
@@ -182,6 +184,10 @@ port on it). The sign-in uses PKCE, so the app stays a public client with no sec
 browser opens, the URL is printed on stderr; a sign-in not finished within five minutes is given
 up. Your sign-in is kept exactly as for the device code, under the same key, so either credential
 refreshes a sign-in the other made for the same app.
+
+On a machine shared with other users, sign in with the device code instead. The browser sign-in
+hands its URL to the system's browser launcher and takes the answer on a port of `127.0.0.1`, and
+other users of the same machine may be able to reach both.
 
 ### A service-account token
 
@@ -785,7 +791,9 @@ masterly logout --url ... --tenant ... --client-id ...
 ```
 
 - `login` opens a browser on this machine (authorization code with PKCE on `127.0.0.1`); add
-  `--device-code` to be given a code to enter on any device instead. It always signs in anew,
+  `--device-code` to be given a code to enter on any device instead; use it on a machine shared
+  with other users (see [Signing in as a person in a browser](#signing-in-as-a-person-in-a-browser)).
+  It always signs in anew,
   even with a sign-in cached, and replaces it only once the new one succeeds. It asks for
   `openid` and `profile` as well as your scope, so Entra returns the ID token `whoami` reads.
 - The refresh token is kept in the operating system's credential store under the install, the

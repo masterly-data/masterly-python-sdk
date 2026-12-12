@@ -309,3 +309,13 @@ def test_the_entry_key_is_shared_by_the_credentials_and_the_commands() -> None:
         _entry_key("", TENANT, CLIENT_ID)
     with pytest.raises(ValueError):
         _entry_key(API, TENANT, "")
+
+
+def test_a_sign_in_at_another_authority_host_has_an_entry_of_its_own() -> None:
+    # A refresh token goes back only to the host that issued it: a credential pinned to another
+    # authority host must not find the sign-in `masterly login` keeps for the default one.
+    assert _entry_key(API, TENANT, CLIENT_ID, "login.microsoftonline.com") == (SERVICE, CLIENT_ID)
+    other = _entry_key(API, TENANT, CLIENT_ID, "login.microsoftonline.us")
+    assert other == (f"masterly@login.microsoftonline.us:{API}:{TENANT}", CLIENT_ID)
+    assert other[0] != SERVICE
+    assert _entry_key(API, TENANT, CLIENT_ID, "https://login.microsoftonline.us/") == other
