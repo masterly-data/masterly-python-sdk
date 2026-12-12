@@ -321,7 +321,11 @@ class _EntraDelegatedCredential:
             # Imported here: the store imports this module, and keyring only when it is built.
             from masterly._keyring_store import _entry_key, _KeyringTokenStore
 
-            store = _KeyringTokenStore(*_entry_key(base_url, self._tenant_id, client_id))
+            # The authority host is part of the key: a refresh token is sent back only to the
+            # host that issued it, never to whichever host this credential is pinned to.
+            store = _KeyringTokenStore(
+                *_entry_key(base_url, self._tenant_id, client_id, self._host)
+            )
         self._store: _TokenStore = store
         self._lock = threading.Lock()
         self._endpoints: dict[str, str] | None = None

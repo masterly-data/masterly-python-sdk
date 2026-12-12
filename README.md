@@ -149,7 +149,9 @@ Your sign-in is kept in the operating system's credential store — the macOS Ke
 Credential Manager, or the Secret Service on Linux — never in a project file or any other file
 the SDK writes. Only the refresh token is kept there, under the install, the tenant and the client id, so
 the next run refreshes instead of asking you to sign in again, and no other install or app
-shares it. A refresh token Entra refuses is deleted, and the next request asks you to sign in.
+shares it. A credential given another `authority_host=` keeps its sign-in under an entry of its
+own, so a refresh token is only ever sent back to the authority host that issued it.
+A refresh token Entra refuses is deleted, and the next request asks you to sign in.
 The SDK keeps it only in a store keyring itself ships (the macOS Keychain, Windows Credential
 Manager, the Secret Service, libsecret or KWallet). A keyring backend not in that list is not
 used, even when chosen with `PYTHON_KEYRING_BACKEND`, and nor is a chain with one in it.
