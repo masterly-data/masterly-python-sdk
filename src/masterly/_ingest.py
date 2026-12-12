@@ -140,6 +140,19 @@ def _model_path(model: str) -> str:
     return quote(model, safe="")
 
 
+def _id_path(value: str, what: str) -> str:
+    """An id as one path segment, encoded whole: a ``/``, ``?``, ``#`` or ``:`` in it stays
+    inside the segment rather than sending the request to another route."""
+    if value in ("", ".", ".."):
+        raise ValueError(f"{what} is an id, not {value!r}")
+    return quote(value, safe="")
+
+
+def _source_id_path(source_id: str) -> str:
+    """``/v1/sources/{source_id}``, with the id encoded as one path segment."""
+    return f"/v1/sources/{_id_path(source_id, 'source')}"
+
+
 class SourcesApi:
     def __init__(self, client: Client) -> None:
         self._client = client
@@ -168,7 +181,7 @@ class SourcesApi:
         ``status`` is the Source's lifecycle: ``active``, or ``inactive`` after
         :meth:`deactivate`. ``version`` is the revision to state on the next governed write.
         """
-        got: dict[str, Any] = self._client._request("GET", f"/v1/sources/{self._resolve(source)}")
+        got: dict[str, Any] = self._client._request("GET", self._source_path(source))
         return got
 
     def create(
@@ -280,7 +293,7 @@ class SourcesApi:
         if mapping is not None:
             body["mapping"] = dict(mapping)
         updated: dict[str, Any] = self._client._request(
-            "PATCH", f"/v1/sources/{self._resolve(source)}", json=body, if_match=if_match
+            "PATCH", self._source_path(source), json=body, if_match=if_match
         )
         return updated
 
@@ -295,7 +308,7 @@ class SourcesApi:
         """
         params = {"model_name": model} if model is not None else None
         stats: dict[str, Any] = self._client._request(
-            "GET", f"/v1/sources/{self._resolve(source)}/stats", params=params
+            "GET", f"{self._source_path(source)}/stats", params=params
         )
         return stats
 
@@ -328,7 +341,7 @@ class SourcesApi:
             params["status"] = status
         if reason_code is not None:
             params["reason_code"] = reason_code
-        return RowPages(self._client, f"/v1/sources/{self._resolve(source)}/quarantine", params)
+        return RowPages(self._client, f"{self._source_path(source)}/quarantine", params)
 
     # --- lifecycle: deactivate, reactivate, delete --------------------------------------
 
@@ -354,7 +367,7 @@ class SourcesApi:
         ``status`` ``inactive``. Needs the ``source:update`` permission; session persona.
         """
         deactivated: dict[str, Any] = self._client._request(
-            "POST", f"/v1/sources/{self._resolve(source)}:deactivate", if_match=if_match
+            "POST", f"{self._source_path(source)}:deactivate", if_match=if_match
         )
         return deactivated
 
@@ -370,7 +383,7 @@ class SourcesApi:
         ``source:update`` permission; session persona.
         """
         reactivated: dict[str, Any] = self._client._request(
-            "POST", f"/v1/sources/{self._resolve(source)}:reactivate", if_match=if_match
+            "POST", f"{self._source_path(source)}:reactivate", if_match=if_match
         )
         return reactivated
 
@@ -387,7 +400,7 @@ class SourcesApi:
         back. Takes the delete's permission, ``source:delete``; session persona.
         """
         impact: dict[str, Any] = self._client._request(
-            "GET", f"/v1/sources/{self._resolve(source)}/deletion-impact"
+            "GET", f"{self._source_path(source)}/deletion-impact"
         )
         return impact
 
@@ -416,7 +429,7 @@ class SourcesApi:
         run. Needs the ``source:delete`` permission; session persona.
         """
         accepted: dict[str, Any] = self._client._request(
-            "POST", f"/v1/sources/{self._resolve(source)}:delete", if_match=if_match
+            "POST", f"{self._source_path(source)}:delete", if_match=if_match
         )
         return accepted
 
@@ -434,6 +447,10 @@ class SourcesApi:
             raise LookupError(f"no source named '{source}'")
         source_id: str = matches[0]["source_id"]
         return source_id
+
+    def _source_path(self, source: str) -> str:
+        """The Source's path, ``/v1/sources/{id}``, for a source id or name."""
+        return _source_id_path(self._resolve(source))
 
     def ingest(
         self,
@@ -555,7 +572,7 @@ class SourcesApi:
             params["filename"] = filename
         accepted: dict[str, Any] = self._client._keyed_request(
             "POST",
-            f"/v1/sources/{self._resolve(source)}/upload",
+            f"{self._source_path(source)}/upload",
             content=data.encode("utf-8") if isinstance(data, str) else data,
             params=params or None,
             headers={"Content-Type": "text/csv; charset=utf-8"},
@@ -610,8 +627,9 @@ class SourcesApi:
         ``abandoned``), how many ``batches`` and ``records`` it took, and — once completed —
         how many records the reconciliation deleted, in ``reconciled``. Both token personas.
         """
+        load_path = _id_path(load_id, "load_id")
         load: dict[str, Any] = self._client._request(
-            "GET", f"/v1/sources/{self._resolve(source)}/loads/{load_id}"
+            "GET", f"{self._source_path(source)}/loads/{load_path}"
         )
         return load
 
@@ -663,8 +681,9 @@ class SourcesApi:
         not its source key. The values are shaped by the same field masks as any other read
         of the record. Session persona only.
         """
+        record_path = _id_path(record_id, "record_id")
         return RowPages(
-            self._client, f"/v1/sources/{self._resolve(source)}/records/{record_id}/history"
+            self._client, f"{self._source_path(source)}/records/{record_path}/history"
         )
 
     def restore(self, source: str, record_id: str) -> dict[str, Any]:
@@ -675,8 +694,9 @@ class SourcesApi:
         :class:`~masterly.ApiError` code ``RECORD_NOT_DELETED``. Needs the ``record:author``
         permission; session persona only.
         """
+        record_path = _id_path(record_id, "record_id")
         accepted: dict[str, Any] = self._client._request(
-            "POST", f"/v1/sources/{self._resolve(source)}/records/{record_id}:restore"
+            "POST", f"{self._source_path(source)}/records/{record_path}:restore"
         )
         return accepted
 
@@ -698,7 +718,7 @@ class SourceTargetsApi:
         self._client = sources._client
 
     def _path(self, source: str, model: str) -> str:
-        return f"/v1/sources/{self._sources._resolve(source)}/targets/{_model_path(model)}"
+        return f"{self._sources._source_path(source)}/targets/{_model_path(model)}"
 
     def list(self, source: str) -> list[dict[str, Any]]:
         """Every target of the Source, in creation order — the ``targets`` of
@@ -740,7 +760,7 @@ class SourceTargetsApi:
             "mapping": _mapping(source_key, field_map, translations, ignored_fields),
         }
         added: dict[str, Any] = self._client._request(
-            "POST", f"/v1/sources/{self._sources._resolve(source)}/targets", json=body
+            "POST", f"{self._sources._source_path(source)}/targets", json=body
         )
         return added
 
@@ -800,7 +820,7 @@ class FullLoad:
     ) -> None:
         self._sources = sources
         self._client = sources._client
-        self._path = f"/v1/sources/{source_id}/loads"
+        self._path = f"{_source_id_path(source_id)}/loads"
         self._batch_size = batch_size
         self._model = model
         self._receipts: list[IngestReceipt] = []

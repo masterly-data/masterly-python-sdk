@@ -398,3 +398,45 @@ def test_the_example_script_sends_the_record_it_was_given(
     assert module.main(argv) == 0
     assert sent == [{"model_name": "Supplier", "values": {"supplier_no": "S1"}}]
     assert capsys.readouterr().out.strip() == "applied"
+
+
+def test_the_example_script_reads_the_token_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A command line is visible to every user on the host, so the token comes from
+    # MASTERLY_TOKEN and never has to be an argument. The value is made up.
+    monkeypatch.setenv("MASTERLY_TOKEN", "made-up-session")
+    authorization: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        authorization.append(request.headers.get("Authorization"))
+        return httpx.Response(201, json=_CREATED)
+
+    module = _example()
+    real = module.Client
+    monkeypatch.setattr(
+        module, "Client", lambda *a: real(*a, transport=httpx.MockTransport(handler))
+    )
+    argv = ["--base-url", "https://192.0.2.10", "--environment", "env_test"]
+    argv += ["--model", "Supplier", "--values", '{"supplier_no": "S1"}']
+    assert module.main(argv) == 0
+    assert authorization == ["Bearer made-up-session"]
+    assert capsys.readouterr().out.strip() == "applied"
+
+
+def test_the_example_script_refuses_to_run_without_a_token(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("MASTERLY_TOKEN", raising=False)
+    module = _example()
+
+    def no_client(*a: Any) -> Any:
+        raise AssertionError("the script connected without a token")
+
+    monkeypatch.setattr(module, "Client", no_client)
+    argv = ["--base-url", "https://192.0.2.10", "--environment", "env_test"]
+    argv += ["--model", "Supplier", "--values", '{"supplier_no": "S1"}']
+    with pytest.raises(SystemExit) as exited:
+        module.main(argv)
+    assert exited.value.code == 2
+    assert "MASTERLY_TOKEN" in capsys.readouterr().err
