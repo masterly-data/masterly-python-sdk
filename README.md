@@ -183,6 +183,10 @@ browser opens, the URL is printed on stderr; a sign-in not finished within five 
 up. Your sign-in is kept exactly as for the device code, under the same key, so either credential
 refreshes a sign-in the other made for the same app.
 
+On a machine shared with other users, sign in with the device code instead. The browser sign-in
+hands its URL to the system's browser launcher and takes the answer on a port of `127.0.0.1`, and
+other users of the same machine may be able to reach both.
+
 ### A service-account token
 
 A **service account** is a machine principal created against exactly one Environment. It carries
@@ -785,7 +789,9 @@ masterly logout --url ... --tenant ... --client-id ...
 ```
 
 - `login` opens a browser on this machine (authorization code with PKCE on `127.0.0.1`); add
-  `--device-code` to be given a code to enter on any device instead. It always signs in anew,
+  `--device-code` to be given a code to enter on any device instead; use it on a machine shared
+  with other users (see [Signing in as a person in a browser](#signing-in-as-a-person-in-a-browser)).
+  It always signs in anew,
   even with a sign-in cached, and replaces it only once the new one succeeds. It asks for
   `openid` and `profile` as well as your scope, so Entra returns the ID token `whoami` reads.
 - The refresh token is kept in the operating system's credential store under the install, the
