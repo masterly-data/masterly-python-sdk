@@ -155,7 +155,8 @@ def _open_in_browser(url: str) -> None:
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
-    """Takes the one callback on ``/``. Anything else is answered 404 and leaves it waiting."""
+    """Takes the one callback on ``/`` that carries the ``state`` sent. Anything else is answered
+    404 and leaves it waiting."""
 
     timeout = 2.0  # a connection that sends no request in time is dropped, not left to hold it
 
@@ -163,8 +164,10 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         server = cast(_CallbackServer, self.server)
         parts = urlsplit(self.path)
         query = parse_qs(parts.query, keep_blank_values=True)
-        # A probe of the port that carries no authorization response does not use up the callback.
-        callback = parts.path == "/" and not {"code", "error", "state"}.isdisjoint(query)
+        # Only the callback that carries the state sent uses it up. A probe of the port, or a
+        # stale or forged callback, is answered 404 and leaves the listener waiting, so a request
+        # from anyone who does not hold the state cannot end the sign-in.
+        callback = parts.path == "/" and server.carries_state(query)
         if not callback or server.query is not None:
             self._answer(404, b"")
             return
@@ -198,6 +201,9 @@ class _CallbackServer(HTTPServer):
 
     def __init__(self) -> None:
         self.query: dict[str, list[str]] | None = None
+        #: The state the sign-in sent, set before the listener takes a request. While it is None
+        #: no request is taken as the callback.
+        self.expected_state: str | None = None
         self.received = threading.Event()
         self.in_flight: Any = None
         self._closing = False
@@ -209,6 +215,14 @@ class _CallbackServer(HTTPServer):
         # TCPServer's bind alone: HTTPServer's would look the address up for a name never used.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = _LOOPBACK, int(self.server_address[1])
+
+    def carries_state(self, query: dict[str, list[str]]) -> bool:
+        """Whether ``query`` carries exactly one ``state``, and it is the one the sign-in sent."""
+        expected = self.expected_state
+        values = query.get("state")
+        if expected is None or values is None or len(values) != 1:
+            return False
+        return hmac.compare_digest(values[0].encode("utf-8"), expected.encode("ascii"))
 
     def process_request(self, request: Any, client_address: Any) -> None:
         with self._lock:
@@ -595,6 +609,7 @@ class EntraBrowserCredential(_EntraDelegatedCredential):
         challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
         state = token_urlsafe(32)
         server = _CallbackServer()
+        server.expected_state = state  # before the listening thread takes any request
         stop = threading.Event()
 
         def serve() -> None:

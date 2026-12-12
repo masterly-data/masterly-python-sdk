@@ -204,15 +204,13 @@ def _entra_error(code: str) -> Callable[[dict[str, str]], dict[str, str]]:
     return callback
 
 
-NO_STATE = "the callback did not carry the state sent; nothing was sent"
 FORGED = "forged-state-0123456789abcdef"
+FORGED_CODE = "forged-code-0123456789abcdef"
 
 
 @pytest.mark.parametrize(
     ("callback", "message"),
     [
-        pytest.param(lambda p: {"code": AUTH_CODE, "state": FORGED}, NO_STATE, id="wrong-state"),
-        pytest.param(lambda p: {"code": AUTH_CODE}, NO_STATE, id="no-state"),
         pytest.param(
             _entra_error("access_denied"),
             "Entra refused the browser sign-in (access_denied)",
@@ -223,7 +221,7 @@ FORGED = "forged-state-0123456789abcdef"
         ),
     ],
 )
-def test_a_callback_without_the_state_sent_or_with_an_error_exchanges_nothing(
+def test_a_callback_with_an_error_exchanges_nothing(
     callback: Callable[[dict[str, str]], dict[str, str]], message: str
 ) -> None:
     entra = _Entra(document=_document())
@@ -232,6 +230,53 @@ def test_a_callback_without_the_state_sent_or_with_an_error_exchanges_nothing(
         _credential(entra, _Browser(callback)).get_token()
 
     assert str(raised.value) == message
+    assert entra.kinds() == ["discovery"]
+
+
+@pytest.mark.parametrize(
+    "forged",
+    [
+        pytest.param(lambda p: {"code": FORGED_CODE, "state": FORGED}, id="wrong-state"),
+        pytest.param(lambda p: {"code": FORGED_CODE}, id="no-state"),
+        pytest.param(lambda p: {"error": "access_denied"}, id="error-no-state"),
+        pytest.param(lambda p: {"state": FORGED, "error": "access_denied"}, id="error-wrong-state"),
+        pytest.param(
+            lambda p: {"code": FORGED_CODE, "state": [p["state"], p["state"]]}, id="state-twice"
+        ),
+    ],
+)
+def test_a_callback_without_the_state_sent_is_refused_and_does_not_consume_the_callback(
+    forged: Callable[[dict[str, str]], dict[str, Any]],
+) -> None:
+    entra = _Entra(document=_document())
+    forger, browser = _Browser(forged), _Browser()
+
+    def opener(url: str) -> None:
+        forger(url)  # someone who does not hold the state reaches the listener first
+        browser(url)
+
+    token = _credential(entra, opener).get_token()
+
+    assert [r.status_code for r in forger.responses] == [404]
+    assert [r.status_code for r in browser.responses] == [200]
+    assert token.token == ACCESS_A
+    assert entra.kinds() == ["discovery", "poll"]
+    assert entra.forms("poll")[0]["code"] == AUTH_CODE
+
+
+def test_a_forged_callback_alone_leaves_the_sign_in_to_time_out() -> None:
+    entra = _Entra(document=_document())
+    clock = _Clock()
+    forger = _Browser(lambda p: {"code": FORGED_CODE, "state": FORGED})
+
+    def forge_and_walk_away(url: str) -> None:
+        forger(url)
+        clock.now += 300 + 1
+
+    with pytest.raises(RuntimeError, match="not completed within 300 seconds"):
+        _credential(entra, forge_and_walk_away, clock).get_token()
+
+    assert [r.status_code for r in forger.responses] == [404]
     assert entra.kinds() == ["discovery"]
 
 
