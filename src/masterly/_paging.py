@@ -14,11 +14,22 @@ silently vanish from a name lookup.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from masterly._client import Client
 
 _PAGE_SIZE = 200
+
+
+def path_segment(value: str, what: str) -> str:
+    """``value``, an id or a name, as one segment of a request path, encoded whole. A ``/``,
+    ``?``, ``#`` or ``:`` in it stays inside the segment, and a value that would be no segment
+    at all (empty, ``.`` or ``..``, which the URL resolves away) is refused before anything is
+    sent; either way it cannot send the request to another route."""
+    if value in ("", ".", ".."):
+        raise ValueError(f"{value!r} is not a valid {what}")
+    return quote(value, safe="")
 
 
 def all_items(

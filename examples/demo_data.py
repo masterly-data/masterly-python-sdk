@@ -29,15 +29,19 @@ upserts by source key, so running twice never doubles the data.
     # look at the records without an install
     uv run examples/demo_data.py --dry-run --customers 5 --out /tmp/records.json
 
-    # ingest into a model you already have, generated from its own definition
+    # ingest into a model you already have, generated from its own definition; the session
+    # token is read from MASTERLY_TOKEN
     uv run examples/demo_data.py --base-url https://app.example.com \
-        --token "$MASTERLY_TOKEN" --environment env_prod_eu \
-        --model "Customer" --source crm --records 200
+        --environment env_prod_eu --model "Customer" --source crm --records 200
 
-    # top up an Environment as a machine: a service account, no session anywhere
+    # top up an Environment as a machine: a service account, no session anywhere; its token
+    # is read from MASTERLY_SERVICE_ACCOUNT_TOKEN
     uv run examples/demo_data.py --base-url https://app.example.com \
-        --service-account-token "$MASTERLY_SERVICE_ACCOUNT_TOKEN" \
         --source-id crm=src_7f3c9a --customers 300
+
+A token belongs in its environment variable rather than on the command line, where every
+other user on the host can read it; ``--token`` and ``--service-account-token`` remain for a
+one-off run on a machine of your own.
 
 Everything it does rides the SDK: `client.workspaces`, `client.domains`,
 `client.data_models` and `client.sources` for the configuration, `client.sources.ingest`
@@ -45,7 +49,7 @@ for the delivery. The only raw calls left are the two that come before a connect
 exists — minting a token and asking which Environments you may use.
 
 Both token personas run it. With a session token it does all of the above. With a
-`--service-account-token` it does the one thing a machine principal is allowed to do —
+service-account token it does the one thing a machine principal is allowed to do —
 deliver records into the Sources that account's `ingest` scope names — which is why those
 Sources are named by id: a service account cannot list an Environment, cannot build
 configuration, and cannot read the counters afterwards.
@@ -1229,7 +1233,7 @@ def login(base_url: str, email: str, organization: str | None) -> str:
     """Exchange a dev-binding credential for a session token (local and demo installs).
 
     The dev identity adapter takes the credential as ``dev:<email>``; on a real binding
-    (Stytch, OIDC) pass a proper token with --token instead.
+    (Stytch, OIDC) pass a proper token in MASTERLY_TOKEN instead.
     """
     credential = email if email.startswith("dev:") else f"dev:{email}"
     session = _post(base_url, "/v1/auth/sessions", {"idp_token": credential})
@@ -1601,7 +1605,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     connection.add_argument("--base-url", default=os.environ.get("MASTERLY_BASE_URL"),
                             help="the install's URL, e.g. http://localhost:8001")
     connection.add_argument("--token", default=os.environ.get("MASTERLY_TOKEN"),
-                            help="a session token (env: MASTERLY_TOKEN)")
+                            help="a session token (env: MASTERLY_TOKEN; prefer the variable, "
+                                 "since other users on the host can read a command line)")
     connection.add_argument("--dev-login", default=os.environ.get("MASTERLY_DEV_LOGIN"),
                             metavar="EMAIL",
                             help="mint a token by e-mail — installs on the dev identity binding")
@@ -1611,7 +1616,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                             help="run as a machine: a service account's access token. It is "
                                  "pinned to its Environment and may only deliver into the "
                                  "Sources its `ingest` scope names, so pass those with "
-                                 "--source-id (env: MASTERLY_SERVICE_ACCOUNT_TOKEN)")
+                                 "--source-id (env: MASTERLY_SERVICE_ACCOUNT_TOKEN; prefer "
+                                 "the variable, since other users on the host can read a "
+                                 "command line)")
     connection.add_argument("--organization", help="Organization to scope the session to")
     connection.add_argument("--environment", default=os.environ.get("MASTERLY_ENVIRONMENT"),
                             help="target Environment id; inferred when you have exactly one")

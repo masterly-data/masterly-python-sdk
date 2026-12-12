@@ -25,11 +25,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, get_args
-from urllib.parse import quote
 
 from masterly._extract import RowPages
 from masterly._jobs import poll
-from masterly._paging import all_items
+from masterly._paging import all_items, path_segment
 from masterly._precondition import Precondition
 
 if TYPE_CHECKING:
@@ -137,20 +136,12 @@ def _model_path(model: str) -> str:
     """A model name as a path segment: a name is free text, so it is encoded whole."""
     if not model:
         raise ValueError("model names the target — one of the Source's targets[].model_name")
-    return quote(model, safe="")
-
-
-def _id_path(value: str, what: str) -> str:
-    """An id as one path segment, encoded whole: a ``/``, ``?``, ``#`` or ``:`` in it stays
-    inside the segment rather than sending the request to another route."""
-    if value in ("", ".", ".."):
-        raise ValueError(f"{what} is an id, not {value!r}")
-    return quote(value, safe="")
+    return path_segment(model, "model name")
 
 
 def _source_id_path(source_id: str) -> str:
     """``/v1/sources/{source_id}``, with the id encoded as one path segment."""
-    return f"/v1/sources/{_id_path(source_id, 'source')}"
+    return f"/v1/sources/{path_segment(source_id, 'source id')}"
 
 
 class SourcesApi:
@@ -627,7 +618,7 @@ class SourcesApi:
         ``abandoned``), how many ``batches`` and ``records`` it took, and — once completed —
         how many records the reconciliation deleted, in ``reconciled``. Both token personas.
         """
-        load_path = _id_path(load_id, "load_id")
+        load_path = path_segment(load_id, "load_id")
         load: dict[str, Any] = self._client._request(
             "GET", f"{self._source_path(source)}/loads/{load_path}"
         )
@@ -644,7 +635,7 @@ class SourcesApi:
         Raises :class:`TimeoutError` when it has not ended within ``timeout`` seconds. The
         load carries on; waiting is only a read. Both token personas.
         """
-        _id_path(load_id, "load_id")  # refused before a Source name is looked up
+        path_segment(load_id, "load_id")  # refused before a Source name is looked up
         source_id = self._resolve(source)
         return poll(
             lambda: self.get_load(source_id, load_id),
@@ -682,7 +673,7 @@ class SourcesApi:
         not its source key. The values are shaped by the same field masks as any other read
         of the record. Session persona only.
         """
-        record_path = _id_path(record_id, "record_id")
+        record_path = path_segment(record_id, "record_id")
         return RowPages(
             self._client, f"{self._source_path(source)}/records/{record_path}/history"
         )
@@ -695,7 +686,7 @@ class SourcesApi:
         :class:`~masterly.ApiError` code ``RECORD_NOT_DELETED``. Needs the ``record:author``
         permission; session persona only.
         """
-        record_path = _id_path(record_id, "record_id")
+        record_path = path_segment(record_id, "record_id")
         accepted: dict[str, Any] = self._client._request(
             "POST", f"{self._source_path(source)}/records/{record_path}:restore"
         )
@@ -882,7 +873,7 @@ class FullLoad:
         try:
             # Not keyed: the platform takes no Idempotency-Key here, because a repeat cannot
             # complete a load twice — it is refused with INGEST_LOAD_NOT_OPEN.
-            self._client._request("POST", f"{self._path}/{_id_path(load_id, 'load_id')}:complete")
+            self._client._request("POST", f"{self._load_path(load_id)}:complete")
         except BaseException:
             self._abandon(load_id, quiet=True)
             raise
@@ -894,9 +885,13 @@ class FullLoad:
             load=self._sources.get_load(self.source_id, load_id),
         )
 
+    def _load_path(self, load_id: str) -> str:
+        """The load's path; the id the server issued is encoded like any other."""
+        return f"{self._path}/{path_segment(load_id, 'load_id')}"
+
     def _abandon(self, load_id: str, *, quiet: bool) -> None:
         try:
-            self._client._request("POST", f"{self._path}/{_id_path(load_id, 'load_id')}:abandon")
+            self._client._request("POST", f"{self._load_path(load_id)}:abandon")
         except Exception:
             if not quiet:
                 raise
