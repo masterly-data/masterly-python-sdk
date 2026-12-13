@@ -22,13 +22,15 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-import masterly
 from masterly import (
     Client,
     EntraCertificateCredential,
     EntraFederatedCredential,
     TokenProviderError,
 )
+from masterly import EntraCertificateCredential as exported_certificate_credential
+from masterly import EntraFederatedCredential as exported_federated_credential
+from masterly import __all__ as public_names
 from masterly import _client as client_module
 from masterly import _entra as entra_module
 from masterly._auth import _REFRESH_SKEW_SECONDS, _ProviderAuth
@@ -165,8 +167,8 @@ def _certificate_credential(
 
 
 def test_the_entra_credential_is_exported() -> None:
-    assert "EntraCertificateCredential" in masterly.__all__
-    assert masterly.EntraCertificateCredential is entra_module.EntraCertificateCredential
+    assert "EntraCertificateCredential" in public_names
+    assert exported_certificate_credential is entra_module.EntraCertificateCredential
 
 
 def test_the_base_install_gains_no_dependency_and_the_entra_extra_adds_cryptography() -> None:
@@ -435,8 +437,8 @@ def _counting(value: object = FEDERATED_A) -> tuple[Callable[[], Any], list[int]
 
 
 def test_the_federated_credential_is_exported() -> None:
-    assert "EntraFederatedCredential" in masterly.__all__
-    assert masterly.EntraFederatedCredential is entra_module.EntraFederatedCredential
+    assert "EntraFederatedCredential" in public_names
+    assert exported_federated_credential is entra_module.EntraFederatedCredential
 
 
 def test_the_federated_credential_posts_the_token_file_as_its_client_assertion(
@@ -657,10 +659,11 @@ def test_the_federated_credential_needs_no_cryptography(
     token_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(sys.modules, "cryptography", None)
+    original = sys.modules["masterly"]
     for name in [n for n in sys.modules if n == "masterly" or n.startswith("masterly.")]:
         monkeypatch.delitem(sys.modules, name)  # restored when the test ends
     fresh = importlib.import_module("masterly")
-    assert fresh is not masterly
+    assert fresh is not original
     assert "EntraFederatedCredential" in fresh.__all__
 
     entra = _Entra()

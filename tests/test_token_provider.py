@@ -11,8 +11,11 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-import masterly
 from masterly import AccessToken, ApiError, Client, TokenProviderError
+from masterly import AccessToken as exported_access_token
+from masterly import TokenProvider as exported_token_provider
+from masterly import TokenProviderError as exported_token_provider_error
+from masterly import __all__ as public_names
 from masterly import _auth as auth_module
 from masterly import _client as client_module
 from masterly._auth import _REFRESH_SKEW_SECONDS, _ProviderAuth
@@ -57,12 +60,12 @@ def _fake_clock(monkeypatch: pytest.MonkeyPatch, start: float = 0.0) -> list[flo
 
 
 def test_the_provider_types_are_exported() -> None:
-    assert "TokenProvider" in masterly.__all__
-    assert "AccessToken" in masterly.__all__
-    assert "TokenProviderError" in masterly.__all__
-    assert masterly.TokenProvider is auth_module.TokenProvider
-    assert masterly.AccessToken is auth_module.AccessToken
-    assert masterly.TokenProviderError is auth_module.TokenProviderError
+    assert "TokenProvider" in public_names
+    assert "AccessToken" in public_names
+    assert "TokenProviderError" in public_names
+    assert exported_token_provider is auth_module.TokenProvider
+    assert exported_access_token is auth_module.AccessToken
+    assert exported_token_provider_error is auth_module.TokenProviderError
 
 
 def test_a_session_client_sends_the_provider_token_as_bearer() -> None:

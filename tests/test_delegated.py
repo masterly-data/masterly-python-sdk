@@ -13,8 +13,10 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-import masterly
 from masterly import Client, TokenProviderError
+from masterly import EntraDeviceCodeCredential as exported_device_code
+from masterly import __all__ as public_names
+from masterly import __doc__ as package_doc
 from masterly._auth import _REFRESH_SKEW_SECONDS
 from masterly._delegated import EntraDeviceCodeCredential, _MemoryTokenStore
 
@@ -172,9 +174,9 @@ def _chain(error: BaseException) -> list[BaseException]:
 
 
 def test_the_credential_is_exported() -> None:
-    assert masterly.EntraDeviceCodeCredential is EntraDeviceCodeCredential
-    assert "EntraDeviceCodeCredential" in masterly.__all__
-    assert ":class:`EntraDeviceCodeCredential`" in (masterly.__doc__ or "")
+    assert exported_device_code is EntraDeviceCodeCredential
+    assert "EntraDeviceCodeCredential" in public_names
+    assert ":class:`EntraDeviceCodeCredential`" in (package_doc or "")
 
 
 def test_base_url_is_keyword_only_and_its_trailing_slash_is_stripped() -> None:
