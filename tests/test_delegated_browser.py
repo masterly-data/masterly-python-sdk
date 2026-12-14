@@ -156,12 +156,15 @@ def test_sign_in_opens_one_authorize_url_with_an_s256_challenge_and_a_fresh_stat
         [url] = browser.urls
         assert url.split("?")[0] == AUTHORIZE_ENDPOINT
         params = _params(url)
-        assert params.pop("scope").split() == [SCOPE, "offline_access"]
-        assert len(_b64decode(params.pop("code_challenge"))) == 32
+        scope = params.pop("scope")
+        challenge = params.pop("code_challenge")
         state = params.pop("state")
+        redirect_uri = params.pop("redirect_uri")
+        assert scope.split() == [SCOPE, "offline_access"]
+        assert len(_b64decode(challenge)) == 32
         assert len(_b64decode(state)) * 8 >= 128
         states.append(state)
-        assert REDIRECT.fullmatch(params.pop("redirect_uri"))
+        assert REDIRECT.fullmatch(redirect_uri)
         assert params == {
             "client_id": CLIENT_ID,
             "response_type": "code",
