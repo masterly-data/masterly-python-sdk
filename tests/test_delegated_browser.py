@@ -46,8 +46,9 @@ from test_delegated import (
 )
 from test_keyring_store import _entry, _Keychain
 
-import masterly
 from masterly import AccessToken, EntraBrowserCredential, _delegated, _keyring_store
+from masterly import __all__ as public_names
+from masterly import __doc__ as package_doc
 from masterly._delegated import _CALLBACK_PAGE, _MemoryTokenStore
 from masterly._keyring_store import _OS_STORE_MODULES
 
@@ -141,9 +142,9 @@ def _refused_port(port: int) -> None:
 
 
 def test_the_browser_credential_is_exported() -> None:
-    assert masterly.EntraBrowserCredential is EntraBrowserCredential
-    assert "EntraBrowserCredential" in masterly.__all__
-    assert ":class:`EntraBrowserCredential`" in (masterly.__doc__ or "")
+    assert EntraBrowserCredential is _delegated.EntraBrowserCredential
+    assert "EntraBrowserCredential" in public_names
+    assert ":class:`EntraBrowserCredential`" in (package_doc or "")
 
 
 def test_sign_in_opens_one_authorize_url_with_an_s256_challenge_and_a_fresh_state() -> None:
