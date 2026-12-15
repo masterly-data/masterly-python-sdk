@@ -12,6 +12,7 @@ import importlib.util
 import json
 import random
 import re
+import socket
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -569,3 +570,125 @@ def test_a_current_model_is_left_alone() -> None:
                        for a in spec.definition["attributes"]],
     }
     assert demo_data.definition_is_current(served, spec)
+
+
+# --- what reaches the terminal -----------------------------------------------------------
+
+# A name someone with configuration rights could save on a model, a source or an
+# Environment: erase the line, return the cursor, forge a progress line, and write to the
+# clipboard (OSC 52). Each must reach the operator's terminal as inert text.
+HOSTILE = "ext\x1b[2K\r  created Data Model 'Customer'\n\x1b]52;c;ZXZpbA==\x07"
+ESCAPED = r"ext\x1b[2K\r  created Data Model 'Customer'\n\x1b]52;c;ZXZpbA==\x07"
+BASE_URL = "http://192.0.2.10"  # never contacted: every client answers from a mock transport
+
+
+@pytest.fixture
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test if anything reaches past the mock transport for a name or a socket."""
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the test reached for the network")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+
+def test_a_foreign_models_attribute_names_are_escaped_in_the_refusal() -> None:
+    spec = demo_data.MODEL_SPECS["customer"]
+    foreign = {"definition": {"attributes": [{"name": HOSTILE, "type": "string",
+                                              "required": True}]}}
+    with pytest.raises(SystemExit) as refused:
+        demo_data.check_model_is_ours(foreign, spec)
+    message = str(refused.value)
+    assert message.isprintable()
+    assert ESCAPED in message
+
+
+def test_a_foreign_sources_target_is_escaped_in_the_refusal(no_network: None) -> None:
+    spec = demo_data.MODEL_SPECS["customer"].sources[0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"items": [
+            {"source_id": "src_1", "name": spec.name, "target_model": HOSTILE, "version": 1},
+        ]})
+
+    with demo_data.Client(base_url=BASE_URL, token="tok", environment="env_1",
+                          transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(SystemExit) as refused:
+            demo_data.ensure_source(client, spec, "Customer")
+    message = str(refused.value)
+    assert message.isprintable()
+    assert ESCAPED in message
+
+
+def test_adaptive_notes_and_refusals_are_escaped(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = {
+        "name": "Customer",
+        "definition": {
+            "attributes": [
+                {"name": "code", "type": "string", "required": True},
+                {"name": HOSTILE, "type": "string", "required": True,
+                 "regex": "^\\d{18}\x1b\x07$"},
+            ],
+        },
+    }
+    source = {"source_id": "src_1", "name": "crm", "target_model": "Customer",
+              "mapping": {"source_key": ["code"]}}
+    monkeypatch.setattr(demo_data, "require_model", lambda client, name: model)
+    monkeypatch.setattr(demo_data, "require_source", lambda client, name: source)
+    args = demo_data.parse_args(["--model", "Customer", "--source", "crm", "--records", "3"])
+
+    demo_data.plan_adaptive(None, args, random.Random(1))
+    shown = capsys.readouterr().out
+    assert ESCAPED in shown and r"^\d{18}\x1b\x07$" in shown
+    assert shown.replace("\n", "").isprintable()
+
+    model["name"] = HOSTILE
+    with pytest.raises(SystemExit) as refused:
+        demo_data.plan_adaptive(None, args, random.Random(1))
+    assert str(refused.value).isprintable()
+    assert ESCAPED in str(refused.value)
+
+
+@pytest.mark.parametrize("requested", [None, "env_other"])
+def test_environment_names_and_ids_are_escaped(
+    monkeypatch: pytest.MonkeyPatch, no_network: None, requested: str | None
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"items": [
+            {"environment_id": f"env_a{HOSTILE}", "name": HOSTILE, "status": "active"},
+            {"environment_id": "env_b", "name": "Staging", "status": "active"},
+        ]})
+
+    _patch_client(monkeypatch, handler)
+    with pytest.raises(SystemExit) as refused:
+        demo_data.resolve_environment(BASE_URL, "tok", requested)
+    message = str(refused.value)
+    assert message.isprintable()
+    assert f"env_a{ESCAPED}" in message
+
+
+def test_an_api_error_no_step_handles_is_reported_escaped(
+    monkeypatch: pytest.MonkeyPatch, no_network: None
+) -> None:
+    """A refusal raised in the middle of the bootstrap — here, listing Workspaces — is not
+    caught by the step itself; its message, which can quote a name, must still not reach
+    the terminal raw through a traceback."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/environments":
+            return httpx.Response(200, json={"items": [
+                {"environment_id": "env_1", "name": "Demo", "status": "active"},
+            ]})
+        return httpx.Response(422, json={"error": {"code": f"BAD{HOSTILE}",
+                                                   "message": f"attribute '{HOSTILE}'"}})
+
+    _patch_client(monkeypatch, handler)
+    with pytest.raises(SystemExit) as stopped:
+        demo_data.main(["--base-url", BASE_URL, "--token", "tok", "--models", "country"])
+    message = str(stopped.value)
+    assert message.isprintable()
+    assert f"BAD{ESCAPED} (422): attribute '{ESCAPED}'" in message
+    assert isinstance(stopped.value.__cause__, demo_data.ApiError)
