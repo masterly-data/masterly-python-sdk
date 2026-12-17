@@ -236,12 +236,13 @@ simply applies.
 
 ```bash
 uv run examples/held_writes.py --base-url … \
-    --environment env_prod_eu --model Supplier --values '{"supplier_no": "S1"}'
+    --environment env_prod_eu --model Supplier < record.json
 ```
 
 It needs **0.9.0 or later** and a session token in `MASTERLY_TOKEN`: pending changes and
 workflows are a person's reads. `--token` still works, but a command line is visible to every
-user on the host, so the variable is the way to pass it. `tests/test_held_writes.py` and
+user on the host, so the variable is the way to pass it. For the same reason the record's values
+are read from standard input as a JSON object, and `--values` is refused. `tests/test_held_writes.py` and
 `tests/test_workflow_review.py` run it against a mock of each answer.
 
 # Source records a workflow holds

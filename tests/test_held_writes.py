@@ -8,6 +8,7 @@ named in the comment above it: field names, required fields and enum values as t
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import re
 import sys
@@ -394,7 +395,8 @@ def test_the_example_script_sends_the_record_it_was_given(
         module, "Client", lambda *a: real(*a, transport=httpx.MockTransport(handler))
     )
     argv = ["--base-url", "https://masterly.test", "--token", "tok", "--environment", "env_test"]
-    argv += ["--model", "Supplier", "--values", '{"supplier_no": "S1"}']
+    argv += ["--model", "Supplier"]
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"supplier_no": "S1"}'))
     assert module.main(argv) == 0
     assert sent == [{"model_name": "Supplier", "values": {"supplier_no": "S1"}}]
     assert capsys.readouterr().out.strip() == "applied"
@@ -418,7 +420,8 @@ def test_the_example_script_reads_the_token_from_the_environment(
         module, "Client", lambda *a: real(*a, transport=httpx.MockTransport(handler))
     )
     argv = ["--base-url", "https://192.0.2.10", "--environment", "env_test"]
-    argv += ["--model", "Supplier", "--values", '{"supplier_no": "S1"}']
+    argv += ["--model", "Supplier"]
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"supplier_no": "S1"}'))
     assert module.main(argv) == 0
     assert authorization == ["Bearer made-up-session"]
     assert capsys.readouterr().out.strip() == "applied"
@@ -435,8 +438,76 @@ def test_the_example_script_refuses_to_run_without_a_token(
 
     monkeypatch.setattr(module, "Client", no_client)
     argv = ["--base-url", "https://192.0.2.10", "--environment", "env_test"]
-    argv += ["--model", "Supplier", "--values", '{"supplier_no": "S1"}']
+    argv += ["--model", "Supplier"]
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"supplier_no": "S1"}'))
     with pytest.raises(SystemExit) as exited:
         module.main(argv)
     assert exited.value.code == 2
     assert "MASTERLY_TOKEN" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("given", [["--values", "{}"], ["--values={}"]])
+def test_the_example_script_refuses_record_values_on_the_command_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], given: list[str]
+) -> None:
+    # A record holds customer data, and a command line is visible to every user on the host.
+    # The refusal comes before any connection and never repeats what was given.
+    monkeypatch.setenv("MASTERLY_TOKEN", "made-up-session")
+    module = _example()
+
+    def no_client(*a: Any) -> Any:
+        raise AssertionError("the script connected with values on the command line")
+
+    monkeypatch.setattr(module, "Client", no_client)
+    record = '{"iban": "GB82WEST12345698765432"}'
+    argv = ["--base-url", "https://192.0.2.10", "--environment", "env_test", "--model", "S"]
+    with pytest.raises(SystemExit) as exited:
+        module.main(argv + [a.replace("{}", record) for a in given])
+    assert exited.value.code == 2
+    printed = capsys.readouterr()
+    assert "standard input" in printed.err
+    assert "GB82WEST" not in printed.out + printed.err
+
+
+@pytest.mark.parametrize(
+    ("stdin", "said"),
+    [
+        ('["GB82WEST12345698765432"]', "JSON object"),
+        ('{"iban": "GB82WEST12345698765432"', "not JSON"),
+    ],
+)
+def test_the_example_script_refuses_values_that_are_not_a_json_object(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stdin: str, said: str
+) -> None:
+    monkeypatch.setenv("MASTERLY_TOKEN", "made-up-session")
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+    module = _example()
+
+    def no_client(*a: Any) -> Any:
+        raise AssertionError("the script connected with values it could not read")
+
+    monkeypatch.setattr(module, "Client", no_client)
+    argv = ["--base-url", "https://192.0.2.10", "--environment", "env_test", "--model", "S"]
+    with pytest.raises(SystemExit) as exited:
+        module.main(argv)
+    assert exited.value.code == 2
+    printed = capsys.readouterr()
+    assert said in printed.err
+    assert "GB82WEST" not in printed.out + printed.err
+
+
+def test_the_example_script_asks_for_values_on_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.setenv("MASTERLY_TOKEN", "made-up-session")
+    monkeypatch.setattr("sys.stdin", Terminal())
+    module = _example()
+    argv = ["--base-url", "https://192.0.2.10", "--environment", "env_test", "--model", "S"]
+    with pytest.raises(SystemExit) as exited:
+        module.main(argv)
+    assert exited.value.code == 2
+    assert "standard input" in capsys.readouterr().err

@@ -9,10 +9,10 @@ configured, the write applies and this script simply says so.
 
     # from this checkout: uv run examples/held_writes.py …
     # anywhere else:      uv run --with 'masterly>=0.9.0' held_writes.py …
-    # the session token is read from MASTERLY_TOKEN: a command line is visible to every user on
-    # the host, so keep the token off it
+    # the session token is read from MASTERLY_TOKEN, and the record's values from standard
+    # input as JSON: a command line is visible to every user on the host, so keep both off it
     uv run examples/held_writes.py --base-url http://localhost:8001 \
-        --environment env_prod_eu --model Supplier --values '{"supplier_no": "S1"}'
+        --environment env_prod_eu --model Supplier < record.json
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from typing import Any
 
 from masterly import ChangePending, Client, WriteResult
@@ -72,13 +73,35 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--environment", required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--values", required=True, help="the record's values, as JSON")
+    # Still recognised, only so that it can be refused without argparse repeating the value.
+    parser.add_argument("--values", help=argparse.SUPPRESS)
+    parser.epilog = (
+        "The record's values are read from standard input as a JSON object. A record holds "
+        "customer data, and a command line is visible to every user on the host."
+    )
     args = parser.parse_args(argv)
+    if args.values is not None:
+        parser.error("--values is not accepted: pipe the record's values to standard input")
     if not args.token:
         parser.error("set MASTERLY_TOKEN to a session token")
+    values = read_values(parser)
     with Client(args.base_url, args.token, args.environment) as client:
-        author(client, args.model, json.loads(args.values))
+        author(client, args.model, values)
     return 0
+
+
+def read_values(parser: argparse.ArgumentParser) -> dict[str, Any]:
+    """Read the record's values from standard input. An error never quotes them."""
+    if sys.stdin.isatty():
+        parser.error("pipe the record's values to standard input as a JSON object")
+    try:
+        values = json.load(sys.stdin)
+    except json.JSONDecodeError as error:
+        # The message names a line and column, never the text around them.
+        parser.error(f"standard input is not JSON: {error.msg} at line {error.lineno}")
+    if not isinstance(values, dict):
+        parser.error("standard input must be a JSON object of the record's values")
+    return values
 
 
 if __name__ == "__main__":
