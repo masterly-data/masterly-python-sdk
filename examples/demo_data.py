@@ -27,7 +27,7 @@ upserts by source key, so running twice never doubles the data.
         --dev-login you@example.com --customers 300 --wait
 
     # look at the records without an install
-    uv run examples/demo_data.py --dry-run --customers 5 --out /tmp/records.json
+    uv run examples/demo_data.py --dry-run --customers 5 --out records.json
 
     # ingest into a model you already have, generated from its own definition; the session
     # token is read from MASTERLY_TOKEN
@@ -62,6 +62,7 @@ import json
 import os
 import random
 import re
+import stat
 import sys
 import time
 import unicodedata
@@ -1786,8 +1787,55 @@ def generate_builtin(args: argparse.Namespace, rng: random.Random) -> list[Batch
     return batches
 
 
+def _open_without_following_links(path: str, _flags: int) -> int:
+    """Open --out for writing in place, refusing to write through a link someone planted.
+
+    A plain ``open(path, "w")`` follows a symbolic link at ``path`` and truncates whatever
+    file it names, and writes into a file that another name also links to. In a shared
+    directory another user can plant either one. Here the final component is never
+    followed, and a regular file is truncated only once it is known to have exactly one
+    name, ``path`` itself. Anything else at ``path`` (a new file, a device, a pipe,
+    ``/dev/fd/N``) is written to as ``open`` would.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags, 0o666)
+    except OSError as error:
+        if os.path.islink(path):
+            raise SystemExit(
+                f"--out {path} is a symbolic link; refusing to write through it"
+            ) from error
+        raise
+    try:
+        opened = os.fstat(fd)
+        if stat.S_ISREG(opened.st_mode):
+            # Check the name as it is now, not only the file that was opened: a link that
+            # was removed between the open and the fstat would otherwise read as one name.
+            # Only the owner of the file's other name can remove that name, so a count of
+            # one here, for the inode that path still names, means path is its only name.
+            try:
+                named = os.lstat(path)
+            except FileNotFoundError:
+                named = None
+            if (
+                named is None
+                or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
+                or named.st_nlink != 1
+                or opened.st_nlink != 1
+            ):
+                raise SystemExit(
+                    f"--out {path} has another hard link or changed while it was opened; "
+                    "refusing to overwrite it"
+                )
+            os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def write_out(path: str, payload: dict[str, list[dict[str, Any]]]) -> None:
-    with open(path, "w", encoding="utf-8") as handle:
+    with open(path, "w", encoding="utf-8", opener=_open_without_following_links) as handle:
         json.dump(payload, handle, indent=2, ensure_ascii=False)
     print(f"wrote {sum(len(r) for r in payload.values())} records to {path}")
 
