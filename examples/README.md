@@ -114,7 +114,7 @@ do accumulate: each delivery of a bad record is its own quarantine entry.)
 uv run examples/demo_data.py --dry-run --customers 5
 
 # write them to a file instead
-uv run examples/demo_data.py --dry-run --out /tmp/records.json
+uv run examples/demo_data.py --dry-run --out records.json
 
 # a bigger population, customers only
 uv run examples/demo_data.py --base-url … --dev-login … --models customer --customers 5000

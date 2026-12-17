@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import random
 import re
 import socket
@@ -228,6 +229,76 @@ def test_dry_run_writes_records_without_touching_an_install(tmp_path: Path) -> N
     payload = __import__("json").loads(out.read_text(encoding="utf-8"))
     assert set(payload) == {"crm", "erp", "webshop"}
     assert sum(len(v) for v in payload.values()) > 5
+
+
+_DRY_RUN = ["--dry-run", "--models", "customer", "--customers", "5", "--out"]
+
+
+def test_out_overwrites_your_own_file_in_place(tmp_path: Path) -> None:
+    out = tmp_path / "records.json"
+    out.write_text("x" * 100_000, encoding="utf-8")
+    out.chmod(0o600)
+    before = out.stat()
+
+    assert demo_data.main([*_DRY_RUN, str(out)]) == 0
+
+    after = out.stat()
+    assert (after.st_ino, after.st_mode) == (before.st_ino, before.st_mode)
+    assert set(json.loads(out.read_text(encoding="utf-8"))) == {"crm", "erp", "webshop"}
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="no O_NOFOLLOW on this platform")
+@pytest.mark.parametrize("target_exists", [True, False])
+def test_out_refuses_to_write_through_a_symbolic_link(tmp_path: Path, target_exists: bool) -> None:
+    victim = tmp_path / "victim"
+    if target_exists:
+        victim.write_text("keep me", encoding="utf-8")
+    out = tmp_path / "records.json"
+    out.symlink_to(victim)
+
+    with pytest.raises(SystemExit, match="symbolic link"):
+        demo_data.main([*_DRY_RUN, str(out)])
+
+    if target_exists:
+        assert victim.read_text(encoding="utf-8") == "keep me"
+    else:
+        assert not victim.exists()
+
+
+def test_out_refuses_to_write_through_a_hard_link(tmp_path: Path) -> None:
+    victim = tmp_path / "victim"
+    victim.write_text("keep me", encoding="utf-8")
+    out = tmp_path / "records.json"
+    os.link(victim, out)
+
+    with pytest.raises(SystemExit, match="hard link"):
+        demo_data.main([*_DRY_RUN, str(out)])
+
+    assert victim.read_text(encoding="utf-8") == "keep me"
+
+
+def test_out_refuses_a_hard_link_removed_after_the_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The planted link is unlinked between the open and the check, so the opened file
+    reads as having one name. It is still the victim's file, and must not be truncated."""
+    victim = tmp_path / "victim"
+    victim.write_text("keep me", encoding="utf-8")
+    out = tmp_path / "records.json"
+    os.link(victim, out)
+    real_fstat = os.fstat
+
+    def fstat_after_the_link_is_gone(fd: int) -> os.stat_result:
+        if out.exists():
+            out.unlink()
+        return real_fstat(fd)
+
+    monkeypatch.setattr(demo_data.os, "fstat", fstat_after_the_link_is_gone)
+
+    with pytest.raises(SystemExit, match="changed while it was opened"):
+        demo_data.main([*_DRY_RUN, str(out)])
+
+    assert victim.read_text(encoding="utf-8") == "keep me"
 
 
 @pytest.mark.parametrize("model_key", ALL_MODELS)
