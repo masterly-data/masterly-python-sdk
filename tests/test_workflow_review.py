@@ -11,6 +11,7 @@ named in the comment above it with the version that brought the field or route.
 
 from __future__ import annotations
 
+import builtins
 import dataclasses
 import importlib.util
 import json
@@ -382,8 +383,9 @@ def test_the_source_hold_example_reports_ids_never_a_payload_value(
         ),
     )
     monkeypatch.setenv("MASTERLY_SERVICE_ACCOUNT_TOKEN", "m2m:dev:svc")
+    monkeypatch.setenv("SUPPLIER_IBAN", _IBAN)
     argv = ["--base-url", "https://masterly.test"]
-    argv += ["--source", "src_01JB3X", "--supplier-no", "S1", "--iban", _IBAN]
+    argv += ["--source", "src_01JB3X", "--supplier-no", "S1"]
     assert module.main(argv) == 0
 
     assert all(r.headers["Authorization"] == "Bearer m2m:dev:svc" for r in seen)
@@ -413,8 +415,9 @@ def test_the_source_hold_example_takes_its_token_only_from_the_environment(
         pytest.fail("the example connected without a token from the environment")
 
     monkeypatch.setattr(module, "Client", types.SimpleNamespace(for_service_account=connect))
+    monkeypatch.setenv("SUPPLIER_IBAN", _IBAN)
     argv = ["--base-url", "https://192.0.2.1", "--source", "src_01JB3X"]
-    argv += ["--supplier-no", "S1", "--iban", _IBAN]
+    argv += ["--supplier-no", "S1"]
 
     # No token in the environment: the run stops before it connects and says what to set.
     monkeypatch.delenv("MASTERLY_SERVICE_ACCOUNT_TOKEN", raising=False)
@@ -432,6 +435,49 @@ def test_the_source_hold_example_takes_its_token_only_from_the_environment(
     printed = capsys.readouterr()
     assert "--token is not accepted" in printed.err
     assert "m2m:dev:argv" not in printed.out + printed.err
+
+
+def test_the_source_hold_example_takes_the_iban_only_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = _example()
+    real_open = builtins.open
+
+    def connect(*_: object, **__: object) -> None:
+        pytest.fail("the example connected without an IBAN from the environment")
+
+    def guarded_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        path = Path(str(file)).resolve()
+        if not path.is_relative_to(_ROOT):
+            pytest.fail(f"the example opened a file outside the checkout: {path}")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(module, "Client", types.SimpleNamespace(for_service_account=connect))
+    monkeypatch.setenv("MASTERLY_SERVICE_ACCOUNT_TOKEN", "m2m:dev:env")
+    argv = ["--base-url", "https://192.0.2.1", "--source", "src_01JB3X", "--supplier-no", "S1"]
+    on_argv = "GB00ARGV00000000000000"  # made up, not an account
+
+    with monkeypatch.context() as patched:
+        patched.setattr(builtins, "open", guarded_open)
+
+        # No IBAN in the environment: the run stops before it connects and says what to set.
+        patched.delenv("SUPPLIER_IBAN", raising=False)
+        with pytest.raises(SystemExit) as missing:
+            module.main(argv)
+        assert missing.value.code == 2
+        assert "SUPPLIER_IBAN" in capsys.readouterr().err
+
+        # An IBAN on the command line is refused rather than delivered, even with one in the
+        # environment, and the refusal does not repeat it, in either spelling of the option.
+        patched.setenv("SUPPLIER_IBAN", _IBAN)
+        for extra in (["--iban", on_argv], [f"--iban={on_argv}"]):
+            with pytest.raises(SystemExit) as refused:
+                module.main([*argv, *extra])
+            assert refused.value.code == 2
+            printed = capsys.readouterr()
+            assert "--iban is not accepted" in printed.err
+            for value in (on_argv, "ARGV", _IBAN):
+                assert value not in printed.out + printed.err
 
 
 # --- the held-writes example ------------------------------------------------------------

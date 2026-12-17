@@ -1206,6 +1206,23 @@ def build_adaptive_records(
 
 
 # --------------------------------------------------------------------------------------
+# Terminal output. Names, patterns and messages read from the install are whatever someone
+# configured there, so each one is escaped before it reaches the operator's terminal.
+# --------------------------------------------------------------------------------------
+
+
+def _printable(value: object) -> str:
+    """``value`` as text, with every character that is not printable written as its escape
+    (``\\x1b``, ``\\n``, ``\\u202e``). An attribute name, a Source's target model, an
+    Environment's name or an API error message can hold any character, and an escape sequence
+    or a line break in one must not hide, rewrite or forge the lines printed around it."""
+    text = str(value)
+    if text.isprintable():
+        return text
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
+
+
+# --------------------------------------------------------------------------------------
 # Getting a connection. Everything after this point rides the SDK; these two calls come
 # BEFORE there is a connection to ride — you cannot open a client for an Environment until
 # you hold a token and know which Environment you are entitled to.
@@ -1225,7 +1242,10 @@ def _post(base_url: str, path: str, payload: dict[str, Any], token: str | None =
             # The body is not JSON (a proxy's HTML error page, say), so there is no error
             # envelope to read; the status code and the raw text set above are reported.
             pass
-        raise SystemExit(f"POST {path} failed — {code} ({response.status_code}): {message}")
+        raise SystemExit(
+            f"POST {path} failed — {_printable(code)} ({response.status_code}): "
+            f"{_printable(message)}"
+        )
     return response.json()
 
 
@@ -1240,7 +1260,7 @@ def login(base_url: str, email: str, organization: str | None) -> str:
     if session.get("organization_id") is None:
         organizations = session.get("organizations", [])
         if organization is None and len(organizations) != 1:
-            names = ", ".join(o["organization_id"] for o in organizations) or "none"
+            names = ", ".join(_printable(o["organization_id"]) for o in organizations) or "none"
             raise SystemExit(
                 f"'{email}' belongs to several Organizations — pass --organization "
                 f"(one of: {names})"
@@ -1265,14 +1285,15 @@ def resolve_environment(base_url: str, token: str, requested: str | None) -> str
     known = {e["environment_id"] for e in environments}
     if requested:
         if requested not in known:
-            raise SystemExit(
-                f"Environment '{requested}' is not one of yours ({', '.join(sorted(known))})"
-            )
+            yours = ", ".join(_printable(e) for e in sorted(known))
+            raise SystemExit(f"Environment '{requested}' is not one of yours ({yours})")
         return requested
     active = [e for e in environments if e.get("status") == "active"]
     if len(active) == 1:
         return str(active[0]["environment_id"])
-    listing = ", ".join(f"{e['environment_id']} ({e['name']})" for e in environments) or "none"
+    listing = ", ".join(
+        f"{_printable(e['environment_id'])} ({_printable(e['name'])})" for e in environments
+    ) or "none"
     raise SystemExit(f"Pass --environment — this Organization has: {listing}")
 
 
@@ -1318,7 +1339,7 @@ def check_model_is_ours(model: dict[str, Any], spec: ModelSpec) -> None:
              if a["type"] in ("reference", "nested")}
     missing = sorted(ours - existing - links)
     demanded = sorted(
-        a["name"]
+        _printable(a["name"])
         for a in model.get("definition", {}).get("attributes", [])
         if a.get("required") and a["name"] not in ours
     )
@@ -1425,7 +1446,8 @@ def ensure_model(client: Client, domain_id: str, spec: ModelSpec) -> dict[str, A
             except ApiError as error:
                 raise SystemExit(
                     f"Data Model '{spec.name}' was updated to this script's definition, but "
-                    f"publishing it was refused — {error}. The change is left as a draft."
+                    f"publishing it was refused — {_printable(error)}. The change is left as "
+                    f"a draft."
                 ) from error
             print(f"  updated Data Model '{spec.name}' — its definition was stale")
         elif model["status"] == "draft":
@@ -1454,15 +1476,15 @@ def ensure_source(client: Client, spec: SourceSpec, model_name: str) -> dict[str
         if source["target_model"] != model_name:
             raise SystemExit(
                 f"Source '{spec.name}' already exists in this Environment and feeds "
-                f"'{source['target_model']}', not '{model_name}'. Use a clean Environment, "
-                f"remove it, or deliver to it on its own terms with --model/--source."
+                f"'{_printable(source['target_model'])}', not '{model_name}'. Use a clean "
+                f"Environment, remove it, or deliver to it on its own terms with --model/--source."
             )
         key = source.get("mapping", {}).get("source_key")
         if key and key != [spec.key_attribute]:
             raise SystemExit(
-                f"Source '{spec.name}' keys its records on {key}, but this script delivers "
-                f"'{spec.key_attribute}' as the natural key. Remove the existing source, or "
-                f"deliver to it on its own terms with --model/--source."
+                f"Source '{spec.name}' keys its records on {_printable(key)}, but this "
+                f"script delivers '{spec.key_attribute}' as the natural key. Remove the "
+                f"existing source, or deliver to it on its own terms with --model/--source."
             )
         # A source with no declared source key quarantines every record it is handed. Repair
         # it through the mapping it already has, so nothing else on the document is lost.
@@ -1574,7 +1596,7 @@ def wait_for_pipeline(
     print(f"\n{'source':<22}{'accepted':>10}{'quarantined':>13}")
     print("-" * 45)
     for label, (records, quarantined) in previous.items():
-        print(f"{label:<22}{records:>10}{quarantined:>13}")
+        print(f"{_printable(label):<22}{records:>10}{quarantined:>13}")
     print("-" * 45)
     totals = (sum(r for r, _ in previous.values()), sum(q for _, q in previous.values()))
     print(f"{'total':<22}{totals[0]:>10}{totals[1]:>13}\n")
@@ -1726,7 +1748,7 @@ def connect(args: argparse.Namespace) -> Client:
         )
     token = args.token or login(args.base_url, args.dev_login, args.organization)
     environment = resolve_environment(args.base_url, token, args.environment)
-    print(f"connected to {args.base_url} — Environment {environment}")
+    print(f"connected to {args.base_url} — Environment {_printable(environment)}")
     return Client(base_url=args.base_url, token=token, environment=environment)
 
 
@@ -1793,14 +1815,15 @@ def plan_adaptive(
     source = require_source(client, args.source)
     if source["target_model"] != model["name"]:
         raise SystemExit(
-            f"Source '{source['name']}' feeds '{source['target_model']}', not '{model['name']}'"
+            f"Source '{_printable(source['name'])}' feeds '{_printable(source['target_model'])}', "
+            f"not '{_printable(model['name'])}'"
         )
     mapping = source.get("mapping", {})
     key_attributes = mapping.get("source_key") or []
     if not key_attributes:
         raise SystemExit(
-            f"Source '{source['name']}' declares no source key — every record would quarantine. "
-            "Set mapping.source_key first."
+            f"Source '{_printable(source['name'])}' declares no source key — every record would "
+            "quarantine. Set mapping.source_key first."
         )
     records, warnings = build_adaptive_records(
         model["definition"], key_attributes, args.records, rng, defect_rate=args.defect_rate
@@ -1808,12 +1831,15 @@ def plan_adaptive(
     attribute_to_field = {a: f for f, a in (mapping.get("field_map") or {}).items()}
     records = [{attribute_to_field.get(k, k): v for k, v in r.items()} for r in records]
     for warning in warnings:
-        print(f"  note: {warning}")
-    print(f"\ngenerated {len(records)} records for '{model['name']}' from its definition")
+        print(f"  note: {_printable(warning)}")
+    print(
+        f"\ngenerated {len(records)} records for '{_printable(model['name'])}' from its "
+        "definition"
+    )
     return str(source["source_id"]), str(source["name"]), records
 
 
-def main(argv: list[str] | None = None) -> int:
+def _run(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     rng = random.Random(args.seed)  # demo data, deliberately reproducible
 
@@ -1884,8 +1910,13 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 report = client.sources.ingest(source_id, records, batch_size=args.batch_size)
             except ApiError as error:
-                raise SystemExit(f"ingest into '{label}' failed — {error}") from error
-            print(f"  {label}: {report.records} records accepted in {report.batches} batch(es)")
+                raise SystemExit(
+                    f"ingest into '{_printable(label)}' failed — {_printable(error)}"
+                ) from error
+            print(
+                f"  {_printable(label)}: {report.records} records accepted in "
+                f"{report.batches} batch(es)"
+            )
 
         if args.wait:
             wait_for_pipeline(
@@ -1897,6 +1928,16 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("\nIngest is asynchronous — re-run with --wait to see where the records landed.")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the script. An API error that no step handles itself ends the run the way the
+    handled ones do, in one line with the server's code and message escaped — a traceback
+    would print that message as it came, and it can quote names anyone configured."""
+    try:
+        return _run(argv)
+    except ApiError as error:
+        raise SystemExit(f"a request to the API failed — {_printable(error)}") from error
 
 
 if __name__ == "__main__":

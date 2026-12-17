@@ -255,18 +255,18 @@ only the quarantine ids and the workflow key, never the payload or the `reason`,
 value. Without a source gate both lists stay empty.
 
 ```bash
-# MASTERLY_SERVICE_ACCOUNT_TOKEN is exported by the job's environment or secret store
+# MASTERLY_SERVICE_ACCOUNT_TOKEN and SUPPLIER_IBAN are exported by the job's environment
+# or secret store
 uv run examples/source_hold.py --base-url … \
-    --source src_… --supplier-no S1 --iban GB82WEST12345698765432 \
-    --workflow supplier-bank-change
+    --source src_… --supplier-no S1 --workflow supplier-bank-change
 ```
 
-The script reads the service account's token from `MASTERLY_SERVICE_ACCOUNT_TOKEN` and refuses
-`--token`: a process's command line is visible to every other user on the host, and this is a
-script meant to run unattended on integration servers. It stops before connecting when the
-variable is not set.
+The script reads the service account's token from `MASTERLY_SERVICE_ACCOUNT_TOKEN` and the
+supplier's IBAN from `SUPPLIER_IBAN`, and refuses `--token` and `--iban`: a process's command
+line is visible to every other user on the host, and this is a script meant to run unattended
+on integration servers. It stops before connecting when either variable is not set.
 
-`GB82WEST12345698765432` is the IBAN standard's own example account. The script needs **0.9.0
+`GB82WEST12345698765432`, the IBAN standard's own example account, is a value to try it with. The script needs **0.9.0
 or later**, an install on API 0.136.0 or later, and a service account whose `ingest` scope
 names the Source. `tests/test_workflow_review.py` runs it against a mock and checks that no
 payload value is printed.
