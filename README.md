@@ -778,6 +778,20 @@ that could belong in more than one place — is listed under the diff for you to
 Nothing is committed: review the diff, then commit it. The warning's trailing id, such as
 `(data_models.attribute.historized)`, names the migration step that performs the change.
 
+A retired field is moved at any schema version. `dq_rules.scan_minutes` is the first: a data
+quality rule set's `config.scan_minutes` is removed, and its cadence becomes a scan pipeline,
+`pipelines/dq-scan-<model>.yaml`. The pipeline is named after the rule set's `model:`, and gets
+`-2`, `-3` and so on when that name is taken. It has one `dq.scan` step for the model and a
+`definition.triggers.cron` that starts at minute 0 and hour 0. A cadence that a cron cannot
+repeat exactly is rounded **up** to the next one that it can, so the scan never runs more often
+than it did. For example, 45 minutes becomes `0 * * * *`. The summary lists every generated
+pipeline with its cron, and for each rounded cadence it names the next shorter cron that is
+exact. If a pipeline in the repository already scans the model on a cron, no pipeline is
+generated, and the summary names the existing one. A rule set the command cannot move is left
+as it is, with a note. That covers a rule set with no `model:`, a model that cannot be a file
+name, or a cadence outside 5 to 1440. `--check` fails while any rule set still carries the
+field.
+
 ## Command line: `masterly login`, `logout` and `whoami`
 
 Sign in to an install as yourself from a shell. These three commands need the `auth` extra

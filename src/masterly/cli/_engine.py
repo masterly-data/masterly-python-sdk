@@ -5,6 +5,9 @@ The command reads the repository's declared schema version (``masterly.yaml``; n
 version that predates the declaration), applies every migration between it and the target to
 each configuration document the repository holds, writes the declaration, and prints the
 unified diff of what it changed. The working tree is the customer's; the commit is theirs.
+The renames and the retired fields (``_schema.RENAMES``, ``_schema.RETIREMENTS``) apply at any
+declared version; a retired field can also create a file, such as a generated scan pipeline,
+which is only ever created exclusively.
 
 Two things about how it edits:
 
@@ -44,12 +47,25 @@ from masterly.cli._schema import (
     Migration,
     RenameKey,
     RenameRule,
+    RetirementRule,
     Rewrite,
+    ScanCron,
 )
 
 
 class MigrateError(Exception):
     """A reason the repository cannot be migrated as asked, in a sentence for the terminal."""
+
+
+@dataclass(frozen=True)
+class GeneratedPipeline:
+    """A scan pipeline a retirement writes: its name, the model it scans, the ``scan_minutes``
+    it replaces and the cron that became."""
+
+    name: str
+    model: str
+    scan_minutes: int
+    schedule: ScanCron
 
 
 @dataclass(frozen=True)
@@ -60,7 +76,8 @@ class Change:
     A rename can move the file: ``moved_from`` is then the path it leaves, ``path`` is where it
     lands, and ``before`` is its text at the old path. ``renames`` are the ids of the renames
     (not version steps) behind the change, so a pending rename can be told from a pending
-    migration."""
+    migration; ``retirements`` are the ids of the retired fields behind it. A file the
+    migration creates has no ``before``; ``pipeline`` says what a generated pipeline is."""
 
     path: str
     before: str | None
@@ -68,6 +85,8 @@ class Change:
     notes: tuple[str, ...] = ()
     moved_from: str | None = None
     renames: tuple[str, ...] = ()
+    retirements: tuple[str, ...] = ()
+    pipeline: GeneratedPipeline | None = None
 
     @property
     def is_edit(self) -> bool:
@@ -129,10 +148,17 @@ class Plan:
         ids = {rename for change in self.changes for rename in change.renames}
         return [rule for rule in _schema.RENAMES if rule.id in ids]
 
+    def pending_retirements(self) -> list[RetirementRule]:
+        """The retired fields behind the plan's changes, in the table's order."""
+        ids = {rule for change in self.changes for rule in change.retirements}
+        return [rule for rule in _schema.RETIREMENTS if rule.id in ids]
+
     def blocks_check(self, today: date) -> bool:
-        """Whether ``--check`` should fail: any pending migration, or a rename once its cutover
-        has passed. Before it the server only warns, so a rename is listed and does not fail."""
-        if any(not change.renames for change in self.changes):
+        """Whether ``--check`` should fail: any pending migration or retired field, or a rename
+        once its cutover has passed. Before it the server only warns, so a rename is listed and
+        does not fail. A retired field fails on any date: it still runs, but the repository is
+        not on the shape the product writes, and the edit is ready to make."""
+        if any(change.retirements or not change.renames for change in self.changes):
             return True
         return any(today > rule.cutover for rule in self.pending_renames())
 
@@ -179,6 +205,7 @@ def plan(root: Path, *, to_version: int | None = None) -> Plan:
         if after != before or notes:
             changes.append(Change(relative, before, after, tuple(notes)))
     changes.extend(_rename_changes(root, documents, changes, yaml))
+    _retirement_changes(root, documents, skipped, changes, yaml)
     if target != from_version or not declared:
         changes.append(_declaration_change(root, target, yaml))
     return Plan(root, from_version, target, declared, tuple(changes), skipped)
@@ -189,14 +216,23 @@ def write(plan_: Plan) -> None:
     commits. A move creates its target exclusively and deletes the source only once the target
     reads back the same, so nothing is overwritten and nothing is lost. Every path is checked
     again right before it is touched: a file swapped for a symbolic link since the plan is
-    refused."""
+    refused.
+
+    A new file (no ``before``) is created exclusively too, and before any edit: a generated
+    pipeline is written before the field it replaces is removed, so a write that stops halfway
+    leaves a cadence scheduled twice for a rerun to settle, never a cadence lost."""
     root = plan_.root
     for change in plan_.changes:  # refuse before the first write, not halfway through
         _guard(root, root / change.path)
         if change.moved_from is not None:
             _guard(root, root / change.moved_from)
-    for change in plan_.changes:
+        if change.before is None and os.path.lexists(root / change.path):
+            raise MigrateError(f"{_quote_path(change.path)} appeared since the plan; not written")
+    for change in sorted(plan_.changes, key=lambda c: c.before is not None):
         target = root / change.path
+        if change.before is None and change.moved_from is None:
+            _create(root, change.path, change.after.encode("utf-8"))
+            continue
         if change.moved_from is None:
             if change.is_edit:
                 _guard(root, target)
@@ -234,6 +270,23 @@ def write(plan_: Plan) -> None:
             parent = parent.parent
 
 
+def _create(root: Path, relative: str, data: bytes) -> None:
+    """Create ``relative`` under ``root`` with ``data``, and its directories: refused through a
+    link, and never over a file that is already there."""
+    target = root / relative
+    _guard(root, target)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise MigrateError(f"{_quote_path(relative)}: cannot create its directory") from exc
+    _guard(root, target)
+    try:
+        with target.open("xb") as handle:
+            handle.write(data)
+    except FileExistsError as exc:
+        raise MigrateError(f"{_quote_path(relative)} appeared since the plan; not written") from exc
+
+
 def describe(plan_: Plan, migrations: list[Migration] | None = None) -> str:
     """The summary printed under the diff: what moved, what each step was for, and every note
     a step left about something it did not do."""
@@ -263,6 +316,28 @@ def describe(plan_: Plan, migrations: list[Migration] | None = None) -> str:
             f"  - {rule.id}: {rule.why} "
             f"(export writes the new name after {rule.cutover.isoformat()})"
         )
+    for retired in plan_.pending_retirements():
+        lines.append(f"  - {retired.id}: {retired.why}")
+    generated = [(c.path, c.pipeline) for c in plan_.changes if c.pipeline is not None]
+    if generated:
+        lines.append("Generated scan pipelines, each with its cron:")
+    for path, pipeline in generated:
+        schedule = pipeline.schedule
+        lines.append(
+            f"  {_quote_path(path)}: {_printable(pipeline.name)} scans "
+            f"{_printable(pipeline.model)} on cron '{schedule.cron}'"
+        )
+        if schedule.rounded:
+            shorter = (
+                f"; the next shorter exact cadence is every {schedule.shorter_minutes} minutes, "
+                f"cron '{schedule.shorter_cron}'"
+                if schedule.shorter_cron is not None
+                else ""
+            )
+            lines.append(
+                f"    scan_minutes {pipeline.scan_minutes} has no exact cron, so it was rounded "
+                f"up to every {schedule.minutes} minutes{shorter}"
+            )
     notes = [(change.path, note) for change in plan_.changes for note in change.notes]
     if notes:
         lines.append("Not done mechanically — review by hand:")
@@ -548,6 +623,276 @@ def _rename_fields(value: Any, rule: RenameRule, at: str, notes: list[str]) -> b
         for index, item in enumerate(value):
             changed = _rename_fields(item, rule, f"{at}[{index}]", notes) or changed
     return changed
+
+
+# ---------------------------------------------------------------------------------------------
+# Retired fields (ADR 0155 §2): the rule set's `scan_minutes` becomes a generated scan pipeline.
+
+#: The longest model name, in UTF-8 bytes, that still makes a file name every file system takes
+#: once `dq-scan-`, a suffix and `.yaml` are around it.
+_MODEL_NAME_MAX_BYTES = 200
+
+#: The block style a generated pipeline is written in when the repository has no pipeline file
+#: to read one off: two-space mappings, the steps indented under their key, as export writes.
+_PIPELINE_STYLE = "steps:\n  - id: scan\n"
+
+
+@dataclass
+class _Pipelines:
+    """What the repository's ``pipelines/`` already holds, read once and only when a rule set
+    carries a cadence. ``unreadable`` says why it cannot be trusted to be complete."""
+
+    unreadable: str | None
+    taken: set[str]  # pipeline names and file stems, casefolded
+    scans: dict[str, tuple[str, str]]  # model -> (path, pipeline name) of a scheduled dq.scan
+    style: str
+
+
+def _retirement_changes(
+    root: Path,
+    documents: list[tuple[str, str]],
+    skipped: tuple[str, ...],
+    changes: list[Change],
+    yaml: Any,
+) -> None:
+    """The retired fields, after the migrations and renames, edited into ``changes`` in place: a
+    file an earlier change already rewrote is carried on from that change, and a file a
+    retirement generates is added after the one it came from."""
+    for rule in _schema.RETIREMENTS:
+        _RETIRE[rule.id](root, rule, documents, skipped, changes, yaml)
+
+
+def _retire_scan_minutes(
+    root: Path,
+    rule: RetirementRule,
+    documents: list[tuple[str, str]],
+    skipped: tuple[str, ...],
+    changes: list[Change],
+    yaml: Any,
+) -> None:
+    pipelines: _Pipelines | None = None
+    field_name = rule.path.rsplit(".", 1)[-1]
+    for relative, section in documents:
+        if section != rule.section:
+            continue
+        index = next(
+            (i for i, c in enumerate(changes) if relative in (c.path, c.moved_from)), len(changes)
+        )
+        earlier = changes[index] if index < len(changes) else None
+        text = earlier.after if earlier is not None else (root / relative).read_text("utf-8")
+        if field_name not in text:
+            continue  # the file cannot carry the field: leave it unparsed
+        document = _parse(text, relative, yaml)
+        found = _schema.holders(document, rule.path) if hasattr(document, "keys") else []
+        if not found:
+            continue
+        holder, key = found[0]
+        if pipelines is None:
+            pipelines = _read_pipelines(root, documents, skipped, yaml)
+        model, minutes = document.get("model"), holder[key]
+        refusal = _scan_refusal(model, minutes, pipelines)
+        notes: list[str] = []
+        generated: Change | None = None
+        if refusal is not None:
+            after = text
+            notes.append(f"{rule.path} left in place: {refusal}")
+        else:
+            after = _without_key(text, document, holder, key, yaml)
+            if model in pipelines.scans:
+                path, name = pipelines.scans[model]
+                scanner = f"pipeline '{name}' ({_quote_path(path)})" if name else _quote_path(path)
+                notes.append(
+                    f"{rule.path} removed and no pipeline generated: {scanner} already scans "
+                    f"'{model}' on a cron; check that its cadence is the one you want"
+                )
+            else:
+                generated = _scan_pipeline(root, rule, model, minutes, pipelines, yaml)
+        if earlier is None:
+            changes.append(Change(relative, text, after, tuple(notes), retirements=(rule.id,)))
+        else:
+            changes[index] = Change(
+                earlier.path,
+                earlier.before,
+                after,
+                (*earlier.notes, *notes),
+                moved_from=earlier.moved_from,
+                renames=earlier.renames,
+                retirements=(*earlier.retirements, rule.id),
+                pipeline=earlier.pipeline,
+            )
+        if generated is not None:
+            changes.append(generated)
+
+
+def _scan_refusal(model: Any, minutes: Any, pipelines: _Pipelines) -> str | None:
+    """Why a rule set's cadence cannot be moved mechanically, or None when it can."""
+    if not isinstance(model, str):
+        return "the rule set has no 'model:' to name the scan pipeline after; add it and rerun"
+    if (
+        not model
+        or "/" in model
+        or "\\" in model
+        or model.startswith(".")
+        or not model.isprintable()
+        or len(model.encode("utf-8", "surrogatepass")) > _MODEL_NAME_MAX_BYTES
+    ):
+        return (
+            f"the model '{model}' cannot name a file (pipelines/dq-scan-<model>.yaml); write "
+            "its scan pipeline by hand, then remove the field"
+        )
+    if (
+        isinstance(minutes, bool)
+        or not isinstance(minutes, int)
+        or not _schema.SCAN_MINUTES_MIN <= minutes <= _schema.SCAN_MINUTES_MAX
+    ):
+        return f"{minutes!r} is not a whole number of minutes from 5 to 1440"
+    if pipelines.unreadable is not None:
+        return pipelines.unreadable
+    return None
+
+
+def _read_pipelines(
+    root: Path, documents: list[tuple[str, str]], skipped: tuple[str, ...], yaml: Any
+) -> _Pipelines:
+    """The names ``pipelines/`` takes and the models it already scans on a schedule, from the
+    documents ``_scan`` found there (it does not walk again, and never through a link)."""
+    directory = root / "pipelines"
+    unreadable = None
+    if any(path == "pipelines" or path.startswith("pipelines/") for path in skipped):
+        unreadable = (
+            "pipelines/ is, or holds, a symbolic link, so the migration cannot see every "
+            "pipeline the name could clash with or that may already scan this model"
+        )
+    elif os.path.lexists(directory) and not directory.is_dir():
+        unreadable = "pipelines is not a directory, so no pipeline can be written into it"
+    pipelines = _Pipelines(unreadable, set(), {}, _PIPELINE_STYLE)
+    if unreadable is not None:
+        return pipelines
+    first = True
+    for relative, section in documents:
+        if section != "pipelines":
+            continue
+        text = (root / relative).read_text(encoding="utf-8")
+        if first:
+            pipelines.style, first = text, False
+        pipelines.taken.add(Path(relative).stem.casefold())
+        document = _parse(text, relative, yaml)
+        if not hasattr(document, "get"):
+            continue
+        name = document.get("name")
+        if isinstance(name, str):
+            pipelines.taken.add(name.casefold())
+        for model in _scheduled_scans(document):
+            pipelines.scans.setdefault(model, (relative, name if isinstance(name, str) else ""))
+    return pipelines
+
+
+def _scheduled_scans(document: Any) -> list[str]:
+    """The models a pipeline document scans on a schedule: a ``dq.scan`` step with a model, a
+    ``definition.triggers.cron``, and not ``enabled: false``."""
+    definition = document.get("definition")
+    if document.get("enabled") is False or not hasattr(definition, "get"):
+        return []
+    triggers = definition.get("triggers")
+    steps = definition.get("steps")
+    if not hasattr(triggers, "get") or not triggers.get("cron") or not isinstance(steps, list):
+        return []
+    models: list[str] = []
+    for step in steps:
+        if hasattr(step, "get") and step.get("kind") == "dq.scan":
+            params = step.get("params")
+            model = params.get("model") if hasattr(params, "get") else None
+            if isinstance(model, str):
+                models.append(model)
+    return models
+
+
+def _scan_pipeline(
+    root: Path,
+    rule: RetirementRule,
+    model: str,
+    minutes: int,
+    pipelines: _Pipelines,
+    yaml: Any,
+) -> Change:
+    """The new ``pipelines/dq-scan-<model>.yaml`` (suffixed ``-2``, ``-3`` … while the name or
+    the file is taken) that scans ``model`` every ``minutes``, rounded up to a cron. It is
+    recorded in ``pipelines``, so a later rule set for the same model does not scan it twice."""
+    from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
+    base = f"dq-scan-{model}"
+    suffix = 1
+    while True:
+        name = base if suffix == 1 else f"{base}-{suffix}"
+        if name.casefold() not in pipelines.taken and not any(
+            os.path.lexists(root / "pipelines" / f"{name}{ext}") for ext in _schema.CONFIG_SUFFIXES
+        ):
+            break
+        suffix += 1
+    path = f"pipelines/{name}.yaml"
+    _guard(root, root / path)
+    pipelines.taken.add(name.casefold())
+    pipelines.scans[model] = (path, name)
+    schedule = _schema.scan_cron(minutes)
+
+    params = CommentedMap()
+    params["model"] = str(model)
+    params.fa.set_flow_style()
+    depends_on = CommentedSeq()
+    depends_on.fa.set_flow_style()
+    step = CommentedMap()
+    step["id"] = "scan"
+    step["kind"] = "dq.scan"
+    step["params"] = params
+    step["depends_on"] = depends_on
+    triggers = CommentedMap()
+    triggers["cron"] = schedule.cron
+    definition = CommentedMap()
+    definition["triggers"] = triggers
+    definition["steps"] = CommentedSeq([step])
+    document = CommentedMap()
+    document["name"] = name
+    document["description"] = _schema.SCAN_PIPELINE_DESCRIPTION
+    document["definition"] = definition
+    return Change(
+        path,
+        None,
+        _dump(document, yaml, pipelines.style),
+        retirements=(rule.id,),
+        pipeline=GeneratedPipeline(name, str(model), minutes, schedule),
+    )
+
+
+def _without_key(text: str, document: Any, holder: Any, key: str, yaml: Any) -> str:
+    """``text`` without ``holder[key]``: the key's own line taken out when that is exactly the
+    edit (checked by parsing the result), so every other byte stays as written; otherwise the
+    document reserialised in its own style."""
+    try:
+        line = holder.lc.key(key)[0]
+    except Exception:  # noqa: BLE001 - no position recorded: fall back to the dump
+        line = None
+    del holder[key]
+    if line is not None:
+        lines = text.split("\n")
+        candidate = "\n".join(lines[:line] + lines[line + 1 :])
+        try:
+            if yaml.load(candidate) == document:
+                return candidate
+        except Exception:  # noqa: BLE001, S110 - a line that does not come out cleanly is dumped
+            pass
+    return _dump(document, yaml, text)
+
+
+def _parse(text: str, relative: str, yaml: Any) -> Any:
+    try:
+        return yaml.load(text)
+    except Exception as exc:  # noqa: BLE001 - every parser fault reads the same to the user
+        raise MigrateError(
+            f"{_quote_path(relative)} does not parse as YAML: {_parse_failure(exc)}"
+        ) from exc
+
+
+_RETIRE = {"dq_rules.scan_minutes": _retire_scan_minutes}
 
 
 def _apply_steps(
