@@ -786,11 +786,12 @@ quality rule set's `config.scan_minutes` is removed, and its cadence becomes a s
 repeat exactly is rounded **up** to the next one that it can, so the scan never runs more often
 than it did. For example, 45 minutes becomes `0 * * * *`. The summary lists every generated
 pipeline with its cron, and for each rounded cadence it names the next shorter cron that is
-exact. If a pipeline in the repository already scans the model on a cron, no pipeline is
-generated, and the summary names the existing one. A rule set the command cannot move is left
-as it is, with a note. That covers a rule set with no `model:`, a model that cannot be a file
-name, or a cadence outside 5 to 1440. `--check` fails while any rule set still carries the
-field.
+exact. When several rule sets carry a cadence for one model, one pipeline is generated with the
+longest of them, and the summary names each shorter cadence it discarded. If a pipeline in the
+repository already scans the model on a cron, no pipeline is generated, and the summary names
+the existing one. A rule set the command cannot move is left as it is, with a note. That covers
+a rule set with no `model:`, a model that cannot be a file name, or a cadence outside 5 to 1440.
+`--check` fails while any rule set still carries the field.
 
 ## Command line: `masterly login`, `logout` and `whoami`
 

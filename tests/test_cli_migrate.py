@@ -1290,10 +1290,79 @@ def test_two_rule_sets_for_one_model_generate_one_pipeline(
     )
     assert main(["config", "migrate", str(root)]) == 0
     out = capsys.readouterr().out
-    assert sorted(p for p in _tree(root) if p.startswith("pipelines/")) == [
+    tree = _tree(root)
+    assert sorted(p for p in tree if p.startswith("pipelines/")) == [
         "pipelines/dq-scan-Customer.yaml"
     ]
-    assert "customer.yaml: config.scan_minutes removed and no pipeline generated" in out
+    generated = _safe_load(tree["pipelines/dq-scan-Customer.yaml"].decode())
+    assert generated["definition"]["triggers"] == {"cron": "*/30 * * * *"}
+    assert (
+        "scan_minutes 15 in rules/data-quality/customer.yaml was discarded: the longest of the "
+        "model's cadences, every 30 minutes, is kept" in out
+    )
+    assert (
+        "customer.yaml: config.scan_minutes removed: pipeline 'dq-scan-Customer' "
+        "(pipelines/dq-scan-Customer.yaml) scans 'Customer' every 30 minutes, the longest of "
+        "the model's rule sets, so its 15 is discarded" in out
+    )
+    assert "already scans" not in out
+
+
+def test_the_longest_cadence_wins_whichever_rule_set_comes_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The walk reaches `customer-more.yaml` first (`-` sorts before `.`); its 15 still loses
+    to `customer.yaml`'s 30, so the model is never scanned more often than before."""
+    root = _write_repo(
+        tmp_path,
+        {
+            **_SCAN_REPO,
+            "rules/data-quality/customer.yaml": _rules("Customer", "30"),
+            "rules/data-quality/customer-more.yaml": _rules("Customer", "15"),
+        },
+    )
+    assert main(["config", "migrate", str(root)]) == 0
+    out = capsys.readouterr().out
+    tree = _tree(root)
+    assert sorted(p for p in tree if p.startswith("pipelines/")) == [
+        "pipelines/dq-scan-Customer.yaml"
+    ]
+    generated = _safe_load(tree["pipelines/dq-scan-Customer.yaml"].decode())
+    assert generated["definition"]["triggers"] == {"cron": "*/30 * * * *"}
+    assert "on cron '*/30 * * * *'" in out
+    assert "scan_minutes 15 in rules/data-quality/customer-more.yaml was discarded" in out
+    for path in ("rules/data-quality/customer.yaml", "rules/data-quality/customer-more.yaml"):
+        assert "scan_minutes" not in tree[path].decode()
+
+
+def test_a_cadence_left_in_place_does_not_count_toward_the_longest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Three rule sets for one model: an out-of-range 2000 is refused and left as written, so
+    the longest movable cadence (30) is kept, the 15 is discarded, and an equal 30 is not."""
+    refused = _rules("Customer", "2000")
+    root = _write_repo(
+        tmp_path,
+        {
+            **_SCAN_REPO,
+            "rules/data-quality/customer-a.yaml": refused,
+            "rules/data-quality/customer-b.yaml": _rules("Customer", "30"),
+            "rules/data-quality/customer-c.yaml": _rules("Customer", "30"),
+        },
+    )
+    assert main(["config", "migrate", str(root)]) == 0
+    out = capsys.readouterr().out
+    tree = _tree(root)
+    assert tree["rules/data-quality/customer-a.yaml"].decode() == refused
+    generated = _safe_load(tree["pipelines/dq-scan-Customer.yaml"].decode())
+    assert generated["definition"]["triggers"] == {"cron": "*/30 * * * *"}
+    discarded = [line for line in out.splitlines() if "was discarded" in line]
+    assert discarded == [
+        "    scan_minutes 15 in rules/data-quality/customer.yaml was discarded: the longest of "
+        "the model's cadences, every 30 minutes, is kept, so the model is never scanned more "
+        "often than before"
+    ]
+    assert "customer-c.yaml: config.scan_minutes removed: pipeline 'dq-scan-Customer'" in out
 
 
 @pytest.mark.parametrize(

@@ -60,12 +60,14 @@ class MigrateError(Exception):
 @dataclass(frozen=True)
 class GeneratedPipeline:
     """A scan pipeline a retirement writes: its name, the model it scans, the ``scan_minutes``
-    it replaces and the cron that became."""
+    it replaces and the cron that became. When several rule sets carry a cadence for the model,
+    the longest is kept and ``discarded`` lists the shorter ones as (rule set path, minutes)."""
 
     name: str
     model: str
     scan_minutes: int
     schedule: ScanCron
+    discarded: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -337,6 +339,12 @@ def describe(plan_: Plan, migrations: list[Migration] | None = None) -> str:
             lines.append(
                 f"    scan_minutes {pipeline.scan_minutes} has no exact cron, so it was rounded "
                 f"up to every {schedule.minutes} minutes{shorter}"
+            )
+        for source, minutes in pipeline.discarded:
+            lines.append(
+                f"    scan_minutes {minutes} in {_quote_path(source)} was discarded: the longest "
+                f"of the model's cadences, every {pipeline.scan_minutes} minutes, is kept, so the "
+                "model is never scanned more often than before"
             )
     notes = [(change.path, note) for change in plan_.changes for note in change.notes]
     if notes:
@@ -648,6 +656,20 @@ class _Pipelines:
     style: str
 
 
+@dataclass(frozen=True)
+class _Cadence:
+    """A rule set that carries the retired cadence: its text (after any earlier change), the
+    parsed document, where the field sits, and the model and minutes it names."""
+
+    relative: str
+    text: str
+    document: Any
+    holder: Any
+    key: str
+    model: Any
+    minutes: Any
+
+
 def _retirement_changes(
     root: Path,
     documents: list[tuple[str, str]],
@@ -670,35 +692,57 @@ def _retire_scan_minutes(
     changes: list[Change],
     yaml: Any,
 ) -> None:
-    pipelines: _Pipelines | None = None
     field_name = rule.path.rsplit(".", 1)[-1]
+    found: list[_Cadence] = []
     for relative, section in documents:
         if section != rule.section:
             continue
-        index = next(
-            (i for i, c in enumerate(changes) if relative in (c.path, c.moved_from)), len(changes)
-        )
-        earlier = changes[index] if index < len(changes) else None
+        earlier = next((c for c in changes if relative in (c.path, c.moved_from)), None)
         text = earlier.after if earlier is not None else (root / relative).read_text("utf-8")
         if field_name not in text:
             continue  # the file cannot carry the field: leave it unparsed
         document = _parse(text, relative, yaml)
-        found = _schema.holders(document, rule.path) if hasattr(document, "keys") else []
-        if not found:
-            continue
-        holder, key = found[0]
-        if pipelines is None:
-            pipelines = _read_pipelines(root, documents, skipped, yaml)
-        model, minutes = document.get("model"), holder[key]
-        refusal = _scan_refusal(model, minutes, pipelines)
+        holders = _schema.holders(document, rule.path) if hasattr(document, "keys") else []
+        if holders:
+            holder, key = holders[0]
+            model = document.get("model")
+            found.append(_Cadence(relative, text, document, holder, key, model, holder[key]))
+    if not found:
+        return
+    pipelines = _read_pipelines(root, documents, skipped, yaml)
+    refusals = {c.relative: _scan_refusal(c.model, c.minutes, pipelines) for c in found}
+    movable = [c for c in found if refusals[c.relative] is None]
+    # A model with several rule sets keeps its longest cadence, so it is never scanned more
+    # often than before, whichever file the walk reaches first (the owner's decision).
+    longest: dict[str, int] = {}
+    for c in movable:
+        longest[c.model] = max(longest.get(c.model, 0), c.minutes)
+    generated_for: dict[str, tuple[str, str]] = {}  # model -> (path, name) generated in this plan
+    for c in found:
+        index = next(
+            (i for i, ch in enumerate(changes) if c.relative in (ch.path, ch.moved_from)),
+            len(changes),
+        )
+        earlier = changes[index] if index < len(changes) else None
+        relative, text, model, minutes = c.relative, c.text, c.model, c.minutes
+        refusal = refusals[relative]
         notes: list[str] = []
         generated: Change | None = None
         if refusal is not None:
             after = text
             notes.append(f"{rule.path} left in place: {refusal}")
         else:
-            after = _without_key(text, document, holder, key, yaml)
-            if model in pipelines.scans:
+            after = _without_key(text, c.document, c.holder, c.key, yaml)
+            kept = longest[model]
+            if model in generated_for:
+                path, name = generated_for[model]
+                dropped = f", so its {minutes} is discarded" if minutes != kept else ""
+                notes.append(
+                    f"{rule.path} removed: pipeline '{name}' ({_quote_path(path)}) scans "
+                    f"'{model}' every {kept} minutes, the longest of the model's rule "
+                    f"sets{dropped}"
+                )
+            elif model in pipelines.scans:
                 path, name = pipelines.scans[model]
                 scanner = f"pipeline '{name}' ({_quote_path(path)})" if name else _quote_path(path)
                 notes.append(
@@ -706,7 +750,13 @@ def _retire_scan_minutes(
                     f"'{model}' on a cron; check that its cadence is the one you want"
                 )
             else:
-                generated = _scan_pipeline(root, rule, model, minutes, pipelines, yaml)
+                discarded = tuple(
+                    (other.relative, other.minutes)
+                    for other in movable
+                    if other.model == model and other.minutes != kept
+                )
+                generated = _scan_pipeline(root, rule, model, kept, discarded, pipelines, yaml)
+                generated_for[model] = pipelines.scans[model]
         if earlier is None:
             changes.append(Change(relative, text, after, tuple(notes), retirements=(rule.id,)))
         else:
@@ -812,12 +862,14 @@ def _scan_pipeline(
     rule: RetirementRule,
     model: str,
     minutes: int,
+    discarded: tuple[tuple[str, int], ...],
     pipelines: _Pipelines,
     yaml: Any,
 ) -> Change:
     """The new ``pipelines/dq-scan-<model>.yaml`` (suffixed ``-2``, ``-3`` … while the name or
-    the file is taken) that scans ``model`` every ``minutes``, rounded up to a cron. It is
-    recorded in ``pipelines``, so a later rule set for the same model does not scan it twice."""
+    the file is taken) that scans ``model`` every ``minutes``, rounded up to a cron, in place of
+    the ``discarded`` shorter cadences. It is recorded in ``pipelines``, so a later rule set for
+    the same model does not scan it twice."""
     from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
     base = f"dq-scan-{model}"
@@ -859,7 +911,7 @@ def _scan_pipeline(
         None,
         _dump(document, yaml, pipelines.style),
         retirements=(rule.id,),
-        pipeline=GeneratedPipeline(name, str(model), minutes, schedule),
+        pipeline=GeneratedPipeline(name, str(model), minutes, schedule, discarded),
     )
 
 
