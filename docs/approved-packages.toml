@@ -19,6 +19,14 @@ date = 2026-12-02
 
 [[package]]
 ecosystem = "pypi"
+name = "jsonschema"
+purpose = "Applies the configuration format's JSON Schemas in `masterly config lint`; optional `cli` extra."
+where = "pyproject.toml [project.optional-dependencies.cli]; pyproject.toml [dependency-groups.dev]"
+approval = "MAS-6125"
+date = 2026-12-22
+
+[[package]]
+ecosystem = "pypi"
 name = "keyring"
 purpose = "Keeps the refresh token of EntraDeviceCodeCredential in the operating system's credential store between runs; optional `auth` extra."
 where = "pyproject.toml [project.optional-dependencies.auth]; pyproject.toml [dependency-groups.dev]"
@@ -48,6 +56,14 @@ purpose = "The test runner for the SDK's test suite."
 where = "pyproject.toml [dependency-groups.dev]"
 approval = "seed"
 date = 2026-12-02
+
+[[package]]
+ecosystem = "pypi"
+name = "pyyaml"
+purpose = "Reads configuration files in `masterly config lint` exactly as the server does, so lint reports no error the server would not; optional `cli` extra."
+where = "pyproject.toml [project.optional-dependencies.cli]; pyproject.toml [dependency-groups.dev]"
+approval = "MAS-6125"
+date = 2026-12-22
 
 [[package]]
 ecosystem = "pypi"
