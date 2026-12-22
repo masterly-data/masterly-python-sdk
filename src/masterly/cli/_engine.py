@@ -27,6 +27,7 @@ or a parser message has such characters escaped.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import difflib
@@ -753,7 +754,8 @@ def _retire_scan_minutes(
                 scanner = f"pipeline '{name}' ({_quote_path(path)})" if name else _quote_path(path)
                 notes.append(
                     f"{rule.path} removed and no pipeline generated: {scanner} already scans "
-                    f"'{model}' on a cron; check that its cadence is the one you want"
+                    f"'{model}' on a cron; check that its cadence is the one you want, and that "
+                    "it is not paused in the Environment: if it is, the model might not be scanned"
                 )
             else:
                 discarded = tuple(
@@ -914,11 +916,9 @@ def _without_key(text: str, document: Any, holder: Any, key: str, yaml: Any) -> 
     if line is not None:
         lines = io.StringIO(text, newline="").readlines()  # split as the parser counts lines
         candidate = "".join(lines[:line] + lines[line + 1 :])
-        try:
+        with contextlib.suppress(Exception):  # a line that does not come out cleanly is dumped
             if yaml.load(candidate) == document:
                 return candidate
-        except Exception:  # noqa: BLE001, S110 - a line that does not come out cleanly is dumped
-            pass
     # The dump breaks lines with \n, except in a comment, which keeps the \r\n it was read with.
     dumped = _dump(document, yaml, text.replace("\r\n", "\n")).replace("\r\n", "\n")
     return dumped.replace("\n", "\r\n") if "\r\n" in text else dumped

@@ -1161,9 +1161,7 @@ def test_every_generated_pipeline_is_listed_with_its_cron_and_a_rounded_cadence_
         {"pipelines/refresh.yaml": _HAND_WRITTEN.format(name="DQ-Scan-customer")},
     ],
 )
-def test_a_taken_pipeline_name_gets_the_next_suffix(
-    tmp_path: Path, taken: dict[str, str]
-) -> None:
+def test_a_taken_pipeline_name_gets_the_next_suffix(tmp_path: Path, taken: dict[str, str]) -> None:
     root = _write_repo(tmp_path, {**_SCAN_REPO, **taken})
     assert main(["config", "migrate", str(root)]) == 0
     after = _tree(root)
@@ -1207,9 +1205,8 @@ def test_a_generated_pipeline_is_created_exclusively(tmp_path: Path) -> None:
 def test_an_existing_scheduled_scan_of_the_model_is_named_and_not_duplicated(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """ADR 0155 §2's apply exception: a pipeline already scans the model on a cron, so a
-    generated one would scan it twice. The field goes; no pipeline is written; a note says
-    which pipeline scans the model."""
+    """ADR 0155 §2's apply exception: a pipeline already scans the model on a cron. The field goes;
+    no pipeline is written; a note names that pipeline and says to check that it is not paused."""
     supplier = _rules("Supplier", "60")
     nightly = "pipelines/nightly-master-refresh.yaml"
     root = _write_repo(
@@ -1229,6 +1226,7 @@ def test_an_existing_scheduled_scan_of_the_model_is_named_and_not_duplicated(
         "rules/data-quality/supplier.yaml: config.scan_minutes removed and no pipeline "
         f"generated: pipeline 'Nightly master refresh' ({nightly}) already scans 'Supplier'"
     ) in out
+    assert "it is not paused in the Environment: if it is, the model might not be scanned" in out
 
 
 @pytest.mark.parametrize(
@@ -1535,7 +1533,7 @@ def test_a_model_name_with_control_characters_reaches_the_output_escaped(
     out = capsys.readouterr().out
     _assert_inert(out)
     assert (
-        f"\"rules/data-quality/{_HOSTILE_QUOTED}\": config.scan_minutes left in place: the model "
+        f'"rules/data-quality/{_HOSTILE_QUOTED}": config.scan_minutes left in place: the model '
         "'\\x1b[2J\\n::error::forged\\u202e' cannot name a file"
     ) in out
     assert not (root / "pipelines").exists()
