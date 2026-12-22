@@ -1167,10 +1167,9 @@ def test_a_taken_pipeline_name_gets_the_next_suffix(
     root = _write_repo(tmp_path, {**_SCAN_REPO, **taken})
     assert main(["config", "migrate", str(root)]) == 0
     after = _tree(root)
-    assert set(after) - set(_SCAN_REPO) - set(taken) == {"pipelines/dq-scan-Customer-2.yaml"}
-    assert _safe_load(after["pipelines/dq-scan-Customer-2.yaml"].decode())["name"] == (
-        "dq-scan-Customer-2"
-    )
+    new = "pipelines/dq-scan-Customer-2.yaml"
+    assert set(after) - set(_SCAN_REPO) - set(taken) == {new}
+    assert _safe_load(after[new].decode())["name"] == "dq-scan-Customer-2"
     assert {path: after[path].decode() for path in taken} == taken
 
 
@@ -1182,14 +1181,9 @@ def test_with_the_first_suffix_taken_too_the_name_is_the_next(tmp_path: Path) ->
     root = _write_repo(tmp_path, {**_SCAN_REPO, **taken})
     assert main(["config", "migrate", str(root)]) == 0
     after = _tree(root)
-    assert sorted(p for p in after if p.startswith("pipelines/")) == [
-        "pipelines/dq-scan-Customer-3.yaml",
-        "pipelines/dq-scan-Customer.yaml",
-        "pipelines/other.yaml",
-    ]
-    assert _safe_load(after["pipelines/dq-scan-Customer-3.yaml"].decode())["name"] == (
-        "dq-scan-Customer-3"
-    )
+    new = "pipelines/dq-scan-Customer-3.yaml"
+    assert set(after) - set(_SCAN_REPO) - set(taken) == {new}
+    assert _safe_load(after[new].decode())["name"] == "dq-scan-Customer-3"
     assert {path: after[path].decode() for path in taken} == taken
 
 
@@ -1229,10 +1223,8 @@ def test_an_existing_scheduled_scan_of_the_model_is_named_and_not_duplicated(
         "  scan_minutes: 60\n", ""
     )
     assert after[nightly].decode() == _FILES[nightly]
-    assert sorted(p for p in after if p.startswith("pipelines/")) == [
-        "pipelines/dq-scan-Customer.yaml",
-        nightly,
-    ]
+    pipelines = [p for p in after if p.startswith("pipelines/")]
+    assert pipelines == ["pipelines/dq-scan-Customer.yaml", nightly]
     assert (
         "rules/data-quality/supplier.yaml: config.scan_minutes removed and no pipeline "
         f"generated: pipeline 'Nightly master refresh' ({nightly}) already scans 'Supplier'"
@@ -1291,19 +1283,17 @@ def test_two_rule_sets_for_one_model_generate_one_pipeline(
     assert main(["config", "migrate", str(root)]) == 0
     out = capsys.readouterr().out
     tree = _tree(root)
-    assert sorted(p for p in tree if p.startswith("pipelines/")) == [
-        "pipelines/dq-scan-Customer.yaml"
-    ]
+    assert [p for p in tree if p.startswith("pipelines/")] == ["pipelines/dq-scan-Customer.yaml"]
     generated = _safe_load(tree["pipelines/dq-scan-Customer.yaml"].decode())
     assert generated["definition"]["triggers"] == {"cron": "*/30 * * * *"}
     assert (
         "scan_minutes 15 in rules/data-quality/customer.yaml was discarded: the longest of the "
-        "model's cadences, every 30 minutes, is kept" in out
+        "model's cadences, scan_minutes 30, is kept" in out
     )
     assert (
         "customer.yaml: config.scan_minutes removed: pipeline 'dq-scan-Customer' "
-        "(pipelines/dq-scan-Customer.yaml) scans 'Customer' every 30 minutes, the longest of "
-        "the model's rule sets, so its 15 is discarded" in out
+        "(pipelines/dq-scan-Customer.yaml) scans 'Customer' every 30 minutes, from the longest "
+        "of the model's rule sets, scan_minutes 30, so its 15 is discarded" in out
     )
     assert "already scans" not in out
 
@@ -1311,26 +1301,26 @@ def test_two_rule_sets_for_one_model_generate_one_pipeline(
 def test_the_longest_cadence_wins_whichever_rule_set_comes_first(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The walk reaches `customer-more.yaml` first (`-` sorts before `.`); its 15 still loses
-    to `customer.yaml`'s 30, so the model is never scanned more often than before."""
+    """The walk reaches `customer-more.yaml` first (`-` sorts before `.`); its 15 still loses to
+    `customer.yaml`'s 45, and the note states the 60 minutes that the 45 is rounded up to."""
     root = _write_repo(
         tmp_path,
         {
             **_SCAN_REPO,
-            "rules/data-quality/customer.yaml": _rules("Customer", "30"),
+            "rules/data-quality/customer.yaml": _rules("Customer", "45"),
             "rules/data-quality/customer-more.yaml": _rules("Customer", "15"),
         },
     )
     assert main(["config", "migrate", str(root)]) == 0
     out = capsys.readouterr().out
     tree = _tree(root)
-    assert sorted(p for p in tree if p.startswith("pipelines/")) == [
-        "pipelines/dq-scan-Customer.yaml"
-    ]
+    assert [p for p in tree if p.startswith("pipelines/")] == ["pipelines/dq-scan-Customer.yaml"]
     generated = _safe_load(tree["pipelines/dq-scan-Customer.yaml"].decode())
-    assert generated["definition"]["triggers"] == {"cron": "*/30 * * * *"}
-    assert "on cron '*/30 * * * *'" in out
+    assert generated["definition"]["triggers"] == {"cron": "0 * * * *"}
+    assert "on cron '0 * * * *'" in out
     assert "scan_minutes 15 in rules/data-quality/customer-more.yaml was discarded" in out
+    assert "scans 'Customer' every 60 minutes, from the longest of the model's rule sets, " in out
+    assert "model's rule sets, scan_minutes 45\n" in out and "every 45 minutes" not in out
     for path in ("rules/data-quality/customer.yaml", "rules/data-quality/customer-more.yaml"):
         assert "scan_minutes" not in tree[path].decode()
 
@@ -1359,7 +1349,7 @@ def test_a_cadence_left_in_place_does_not_count_toward_the_longest(
     discarded = [line for line in out.splitlines() if "was discarded" in line]
     assert discarded == [
         "    scan_minutes 15 in rules/data-quality/customer.yaml was discarded: the longest of "
-        "the model's cadences, every 30 minutes, is kept, so the model is never scanned more "
+        "the model's cadences, scan_minutes 30, is kept, so the model is never scanned more "
         "often than before"
     ]
     assert "customer-c.yaml: config.scan_minutes removed: pipeline 'dq-scan-Customer'" in out
@@ -1375,13 +1365,12 @@ def test_a_cadence_left_in_place_does_not_count_toward_the_longest(
         "model: 'a\\b'\nconfig:\n  scan_minutes: 15\n",
         "model: .hidden\nconfig:\n  scan_minutes: 15\n",
         "model: ''\nconfig:\n  scan_minutes: 15\n",
-        f"model: {'x' * 201}\nconfig:\n  scan_minutes: 15\n",
+        f"model: {'x' * 189}\nconfig:\n  scan_minutes: 15\n",  # dq-scan-<model>-999 > 200
         _rules("Customer", "3"),
         _rules("Customer", "2000"),
         _rules("Customer", "true"),
         _rules("Customer", '"15"'),
         _rules("Customer", "15.0"),
-        _rules("Customer", "null"),
     ],
 )
 def test_a_cadence_that_cannot_be_moved_is_left_alone_with_a_note(
@@ -1397,6 +1386,49 @@ def test_a_cadence_that_cannot_be_moved_is_left_alone_with_a_note(
     assert not (root / "pipelines").exists()
     assert "rules/data-quality/r.yaml: config.scan_minutes left in place: " in out
     assert main(["config", "migrate", str(root), "--check"]) == 1
+
+
+@pytest.mark.parametrize("held", ["null", "~", ""])
+def test_a_null_cadence_is_read_as_absent(tmp_path: Path, held: str) -> None:
+    """Export writes `scan_minutes: null` for a rule set with no cadence, and the server reads
+    a null key as absent: there is nothing to migrate, to note, or to fail `--check` on."""
+    files = {"masterly.yaml": "schema_version: 1\n", "rules/data-quality/r.yaml": _rules("C", held)}
+    assert _engine.plan(_write_repo(tmp_path, files)).is_noop
+    assert main(["config", "migrate", str(tmp_path)]) == 0
+    assert main(["config", "migrate", str(tmp_path), "--check"], today=_AFTER_WINDOW) == 0
+    assert {path: data.decode() for path, data in _tree(tmp_path).items()} == files
+
+
+def test_a_rule_set_with_windows_line_endings_keeps_them(tmp_path: Path) -> None:
+    """Only the field's line goes, also when a rename left a note on the file first, and a
+    document that has to be dumped is CRLF again."""
+    rules = tmp_path / "rules/data-quality"
+    rules.mkdir(parents=True)
+    crlf = _CUSTOMER_RULES.replace("\n", "\r\n").encode()
+    noted = crlf + b"- {kind: in_reference, reference_list: a, code_list: a}\r\n"
+    emptied = b"# X\r\nmodel: X\r\nconfig:\r\n  scan_minutes: 5\r\nrules:\r\n  - kind: not_null\r\n"
+    files = {"customer.yaml": crlf, "noted.yaml": noted, "x.yaml": emptied}
+    for name, data in files.items():
+        (rules / name).write_bytes(data)
+    assert any(c.renames and c.notes and c.verbatim for c in _engine.plan(tmp_path).changes)
+    assert main(["config", "migrate", str(tmp_path)]) == 0
+    line = b"  scan_minutes: 15   # how often to scan\r\n"
+    for name in ("customer.yaml", "noted.yaml"):
+        assert (rules / name).read_bytes() == files[name].replace(line, b"")
+    assert (rules / "x.yaml").read_bytes() == emptied.replace(b":\r\n  scan_minutes: 5", b": {}")
+
+
+def test_a_new_declaration_is_still_written_last(tmp_path: Path) -> None:
+    """Only a generated pipeline is written first: an edit that fails leaves no declaration."""
+    rules = "rules/data-quality/customer.yaml"
+    root = _write_repo(tmp_path, {rules: _CUSTOMER_RULES})
+    planned = _engine.plan(root)
+    (root / rules).unlink()
+    (root / rules).mkdir()  # the edit can no longer be written
+    with pytest.raises(OSError):
+        _engine.write(planned)
+    written = _listing(root)
+    assert "pipelines/dq-scan-Customer.yaml" in written and "masterly.yaml" not in written
 
 
 def test_a_second_run_on_a_migrated_repository_has_nothing_to_do(

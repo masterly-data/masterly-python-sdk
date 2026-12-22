@@ -28,6 +28,7 @@ or a parser message has such characters escaped.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import difflib
 import io
 import os
@@ -89,6 +90,7 @@ class Change:
     renames: tuple[str, ...] = ()
     retirements: tuple[str, ...] = ()
     pipeline: GeneratedPipeline | None = None
+    verbatim: bool = False  # read without newline translation, and written the same way
 
     @property
     def is_edit(self) -> bool:
@@ -220,9 +222,9 @@ def write(plan_: Plan) -> None:
     again right before it is touched: a file swapped for a symbolic link since the plan is
     refused.
 
-    A new file (no ``before``) is created exclusively too, and before any edit: a generated
-    pipeline is written before the field it replaces is removed, so a write that stops halfway
-    leaves a cadence scheduled twice for a rerun to settle, never a cadence lost."""
+    A new file (no ``before``) is created exclusively too. Generated pipelines are written
+    first, then the rest in the plan's order, a new declaration last: a write that stops halfway
+    leaves a cadence scheduled twice for a rerun to settle, never one lost or a version declared."""
     root = plan_.root
     for change in plan_.changes:  # refuse before the first write, not halfway through
         _guard(root, root / change.path)
@@ -230,7 +232,7 @@ def write(plan_: Plan) -> None:
             _guard(root, root / change.moved_from)
         if change.before is None and os.path.lexists(root / change.path):
             raise MigrateError(f"{_quote_path(change.path)} appeared since the plan; not written")
-    for change in sorted(plan_.changes, key=lambda c: c.before is not None):
+    for change in sorted(plan_.changes, key=lambda c: c.pipeline is None):
         target = root / change.path
         if change.before is None and change.moved_from is None:
             _create(root, change.path, change.after.encode("utf-8"))
@@ -238,6 +240,9 @@ def write(plan_: Plan) -> None:
         if change.moved_from is None:
             if change.is_edit:
                 _guard(root, target)
+                if change.verbatim:  # read untranslated: its line endings are written as read
+                    target.write_bytes(change.after.encode("utf-8"))
+                    continue
                 target.write_text(change.after, encoding="utf-8")
             continue
         source = root / change.moved_from
@@ -343,7 +348,7 @@ def describe(plan_: Plan, migrations: list[Migration] | None = None) -> str:
         for source, minutes in pipeline.discarded:
             lines.append(
                 f"    scan_minutes {minutes} in {_quote_path(source)} was discarded: the longest "
-                f"of the model's cadences, every {pipeline.scan_minutes} minutes, is kept, so the "
+                f"of the model's cadences, scan_minutes {pipeline.scan_minutes}, is kept, so the "
                 "model is never scanned more often than before"
             )
     notes = [(change.path, note) for change in plan_.changes for note in change.notes]
@@ -636,9 +641,9 @@ def _rename_fields(value: Any, rule: RenameRule, at: str, notes: list[str]) -> b
 # ---------------------------------------------------------------------------------------------
 # Retired fields (ADR 0155 §2): the rule set's `scan_minutes` becomes a generated scan pipeline.
 
-#: The longest model name, in UTF-8 bytes, that still makes a file name every file system takes
-#: once `dq-scan-`, a suffix and `.yaml` are around it.
-_MODEL_NAME_MAX_BYTES = 200
+#: The longest model name, in UTF-8 bytes, that with `dq-scan-` before it and a suffix up to
+#: `-999` after it still fits the 200 characters the server holds for a pipeline's name.
+_MODEL_NAME_MAX_BYTES = 188
 
 #: The block style a generated pipeline is written in when the repository has no pipeline file
 #: to read one off: two-space mappings, the steps indented under their key, as export writes.
@@ -698,15 +703,16 @@ def _retire_scan_minutes(
         if section != rule.section:
             continue
         earlier = next((c for c in changes if relative in (c.path, c.moved_from)), None)
-        text = earlier.after if earlier is not None else (root / relative).read_text("utf-8")
+        raw = (root / relative).read_bytes().decode("utf-8")  # untranslated: CRLF stays CRLF
+        text = earlier.after if earlier and earlier.is_edit else raw
         if field_name not in text:
             continue  # the file cannot carry the field: leave it unparsed
         document = _parse(text, relative, yaml)
         holders = _schema.holders(document, rule.path) if hasattr(document, "keys") else []
-        if holders:
-            holder, key = holders[0]
-            model = document.get("model")
-            found.append(_Cadence(relative, text, document, holder, key, model, holder[key]))
+        for holder, key in holders[:1]:
+            if holder[key] is not None:  # a null is "no cadence": absent, as the server reads it
+                model = document.get("model")
+                found.append(_Cadence(relative, text, document, holder, key, model, holder[key]))
     if not found:
         return
     pipelines = _read_pipelines(root, documents, skipped, yaml)
@@ -738,9 +744,9 @@ def _retire_scan_minutes(
                 path, name = generated_for[model]
                 dropped = f", so its {minutes} is discarded" if minutes != kept else ""
                 notes.append(
-                    f"{rule.path} removed: pipeline '{name}' ({_quote_path(path)}) scans "
-                    f"'{model}' every {kept} minutes, the longest of the model's rule "
-                    f"sets{dropped}"
+                    f"{rule.path} removed: pipeline '{name}' ({_quote_path(path)}) scans '{model}' "
+                    f"every {_schema.scan_cron(kept).minutes} minutes, from the longest of the "
+                    f"model's rule sets, scan_minutes {kept}{dropped}"
                 )
             elif model in pipelines.scans:
                 path, name = pipelines.scans[model]
@@ -757,19 +763,13 @@ def _retire_scan_minutes(
                 )
                 generated = _scan_pipeline(root, rule, model, kept, discarded, pipelines, yaml)
                 generated_for[model] = pipelines.scans[model]
-        if earlier is None:
-            changes.append(Change(relative, text, after, tuple(notes), retirements=(rule.id,)))
-        else:
-            changes[index] = Change(
-                earlier.path,
-                earlier.before,
-                after,
-                (*earlier.notes, *notes),
-                moved_from=earlier.moved_from,
-                renames=earlier.renames,
-                retirements=(*earlier.retirements, rule.id),
-                pipeline=earlier.pipeline,
-            )
+        base = earlier or Change(relative, text, text)
+        if not base.is_edit:  # no edit before this one: `text` is the file as read, untranslated
+            base = dataclasses.replace(base, before=text, after=text, verbatim=True)
+        retired = (*base.retirements, rule.id)
+        changes[index : index + 1] = [
+            dataclasses.replace(base, after=after, notes=(*base.notes, *notes), retirements=retired)
+        ]
         if generated is not None:
             changes.append(generated)
 
@@ -819,9 +819,7 @@ def _read_pipelines(
     if unreadable is not None:
         return pipelines
     first = True
-    for relative, section in documents:
-        if section != "pipelines":
-            continue
+    for relative in [path for path, section in documents if section == "pipelines"]:
         text = (root / relative).read_text(encoding="utf-8")
         if first:
             pipelines.style, first = text, False
@@ -843,8 +841,7 @@ def _scheduled_scans(document: Any) -> list[str]:
     definition = document.get("definition")
     if document.get("enabled") is False or not hasattr(definition, "get"):
         return []
-    triggers = definition.get("triggers")
-    steps = definition.get("steps")
+    triggers, steps = definition.get("triggers"), definition.get("steps")
     if not hasattr(triggers, "get") or not triggers.get("cron") or not isinstance(steps, list):
         return []
     models: list[str] = []
@@ -887,25 +884,15 @@ def _scan_pipeline(
     pipelines.scans[model] = (path, name)
     schedule = _schema.scan_cron(minutes)
 
-    params = CommentedMap()
-    params["model"] = str(model)
+    params = CommentedMap(model=str(model))
     params.fa.set_flow_style()
     depends_on = CommentedSeq()
     depends_on.fa.set_flow_style()
-    step = CommentedMap()
-    step["id"] = "scan"
-    step["kind"] = "dq.scan"
-    step["params"] = params
-    step["depends_on"] = depends_on
-    triggers = CommentedMap()
-    triggers["cron"] = schedule.cron
-    definition = CommentedMap()
-    definition["triggers"] = triggers
-    definition["steps"] = CommentedSeq([step])
-    document = CommentedMap()
-    document["name"] = name
-    document["description"] = _schema.SCAN_PIPELINE_DESCRIPTION
-    document["definition"] = definition
+    step = CommentedMap(id="scan", kind="dq.scan", params=params, depends_on=depends_on)
+    definition = CommentedMap(triggers=CommentedMap(cron=schedule.cron), steps=CommentedSeq([step]))
+    document = CommentedMap(
+        name=name, description=_schema.SCAN_PIPELINE_DESCRIPTION, definition=definition
+    )
     return Change(
         path,
         None,
@@ -918,21 +905,23 @@ def _scan_pipeline(
 def _without_key(text: str, document: Any, holder: Any, key: str, yaml: Any) -> str:
     """``text`` without ``holder[key]``: the key's own line taken out when that is exactly the
     edit (checked by parsing the result), so every other byte stays as written; otherwise the
-    document reserialised in its own style."""
+    document reserialised in its own style, with CRLF line endings when ``text`` has them."""
     try:
         line = holder.lc.key(key)[0]
     except Exception:  # noqa: BLE001 - no position recorded: fall back to the dump
         line = None
     del holder[key]
     if line is not None:
-        lines = text.split("\n")
-        candidate = "\n".join(lines[:line] + lines[line + 1 :])
+        lines = io.StringIO(text, newline="").readlines()  # split as the parser counts lines
+        candidate = "".join(lines[:line] + lines[line + 1 :])
         try:
             if yaml.load(candidate) == document:
                 return candidate
         except Exception:  # noqa: BLE001, S110 - a line that does not come out cleanly is dumped
             pass
-    return _dump(document, yaml, text)
+    # The dump breaks lines with \n, except in a comment, which keeps the \r\n it was read with.
+    dumped = _dump(document, yaml, text.replace("\r\n", "\n")).replace("\r\n", "\n")
+    return dumped.replace("\n", "\r\n") if "\r\n" in text else dumped
 
 
 def _parse(text: str, relative: str, yaml: Any) -> Any:
