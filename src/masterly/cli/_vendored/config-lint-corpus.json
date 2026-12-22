@@ -1,0 +1,355 @@
+{
+  "as_of": "2026-12-07",
+  "cases": [
+    {
+      "files": [
+        {
+          "content": "name: Account\nkind: entity\nstatus: draft\ndomain:\n  workspace: Customer master\n  name: Sales\ndefinition:\n  attributes:\n    - name: id\n      type: string\n",
+          "path": "data-models/account.yaml"
+        },
+        {
+          "content": "workspace: Customer master\nname: Sales\n",
+          "path": "domains/sales.yaml"
+        },
+        {
+          "content": "schema_version: 1\n",
+          "path": "masterly.yaml"
+        },
+        {
+          "content": "activated:\n  - ingest\n",
+          "path": "modules.yaml"
+        },
+        {
+          "content": "type: environment-settings\ndocument:\n  timezone: UTC\n  labels: {}\n",
+          "path": "settings/environment.yaml"
+        },
+        {
+          "content": "name: Customer master\ndescription: Customer and account data\n",
+          "path": "workspaces/customer-master.yaml"
+        }
+      ],
+      "issues": [],
+      "name": "clean-repository"
+    },
+    {
+      "files": [
+        {
+          "content": "model: Gauge\nconfig:\n  rules:\n    - id: serial-present\n      name: Serial present\n      dimension: completeness\n      predicate:\n        kind: not_null\n        attribute: serial\n  scan_minutes: null\n",
+          "path": "rules/data-quality/gauge.yaml"
+        },
+        {
+          "content": "model: Meter\nconfig:\n  rules:\n    - id: serial-present\n      name: Serial present\n      dimension: completeness\n      predicate:\n        kind: not_null\n        attribute: serial\n  scan_minutes: 30\n",
+          "path": "rules/data-quality/meter.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-DEPRECATED",
+          "line": 10,
+          "message": "config.scan_minutes is deprecated: a model's scheduled scan is its generated scan pipeline `dq-scan-<model>` (`pipelines/dq-scan-<model>.yaml`: a cron trigger and one `dq.scan` step), not a rule-set cadence. It stops validating after 2027-03-01 and schema version 2 does not carry it — run `masterly config migrate` to make the change (dq_rules.scan_minutes)",
+          "path": "rules/data-quality/meter.yaml",
+          "severity": "warning"
+        }
+      ],
+      "name": "deprecated-scan-minutes"
+    },
+    {
+      "files": [
+        {
+          "content": "",
+          "path": "workspaces/new.yaml"
+        }
+      ],
+      "issues": [],
+      "name": "empty-file"
+    },
+    {
+      "files": [
+        {
+          "content": "name: Account\nkind: entity\nstatus: draft\ndomain:\n  workspace: Customer master\n  name: Sales\ndefinition:\n  attributes:\n    - name: id\n      type: enum\n",
+          "path": "data-models/account.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-MODEL",
+          "line": 9,
+          "message": "definition.attributes.0: Value error, enum attribute 'id' must declare enum_values or a code_list",
+          "path": "data-models/account.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "invalid-nested-model"
+    },
+    {
+      "files": [
+        {
+          "content": "name: [Account\n",
+          "path": "data-models/account.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-YAML-INVALID",
+          "line": 2,
+          "message": "Invalid YAML: expected ',' or ']', but got '<stream end>'",
+          "path": "data-models/account.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "invalid-yaml"
+    },
+    {
+      "files": [
+        {
+          "content": "list: Countries\ndocument:\n  codes: []\n",
+          "path": "code-lists/countries.yaml"
+        },
+        {
+          "content": "list: Countries\ndocument:\n  codes: []\n",
+          "path": "reference/countries.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-RENAMED",
+          "line": null,
+          "message": "'reference/' is the old name of 'code-lists/' (ADR 0146): both are read, and export writes 'code-lists/' after 2027-11-15 — run `masterly config migrate` to make the change (reference_lists.code-lists)",
+          "path": "reference/countries.yaml",
+          "severity": "warning"
+        },
+        {
+          "code": "CFG-DUPLICATE",
+          "line": null,
+          "message": "'code-lists/countries.yaml' and 'reference/countries.yaml' hold the same code list (the same file name) — keep one: a pull refuses two files with one uid (CONFIG_UID_CONFLICT)",
+          "path": "code-lists/countries.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "list-under-both-folders"
+    },
+    {
+      "files": [
+        {
+          "content": "description: no name\n",
+          "path": "workspaces/nameless.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-KEY-MISSING",
+          "line": null,
+          "message": "'name' is a required property",
+          "path": "workspaces/nameless.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "missing-key"
+    },
+    {
+      "files": [
+        {
+          "content": "term: Customer\ndocument:\n  aliases: []\n",
+          "path": "glossary/customer.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-MODEL",
+          "line": null,
+          "message": "document.definition: Field required",
+          "path": "glossary/customer.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "model-refuses-glossary-term"
+    },
+    {
+      "files": [
+        {
+          "content": "activated: everything\n",
+          "path": "modules.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-MODULES-SHAPE",
+          "line": null,
+          "message": "modules.yaml must be a mapping with an 'activated' list",
+          "path": "modules.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "modules-shape"
+    },
+    {
+      "files": [
+        {
+          "content": "- a\n- b\n",
+          "path": "workspaces/list.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-NOT-MAPPING",
+          "line": null,
+          "message": "Expected a YAML mapping",
+          "path": "workspaces/list.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "not-a-mapping"
+    },
+    {
+      "files": [
+        {
+          "content": "list: Countries\ndocument:\n  codes: []\n",
+          "path": "reference/countries.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-RENAMED",
+          "line": null,
+          "message": "'reference/' is the old name of 'code-lists/' (ADR 0146): both are read, and export writes 'code-lists/' after 2027-11-15 — run `masterly config migrate` to make the change (reference_lists.code-lists)",
+          "path": "reference/countries.yaml",
+          "severity": "warning"
+        }
+      ],
+      "name": "old-folder-name"
+    },
+    {
+      "files": [
+        {
+          "content": "name: Customer master\n",
+          "path": "workspaces/notes.txt"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-PATH-REFUSED",
+          "line": null,
+          "message": "Masterly refuses this path on apply: a non-YAML file — Masterly commits config documents only",
+          "path": "workspaces/notes.txt",
+          "severity": "error"
+        }
+      ],
+      "name": "path-refused"
+    },
+    {
+      "files": [
+        {
+          "content": "",
+          "path": "workflows/tsch-01jf3x5k9m2n4p6q8r0s2t4v6w.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-FILE-REFUSED",
+          "line": null,
+          "message": "workflows/tsch-01jf3x5k9m2n4p6q8r0s2t4v6w.yaml: workflow 'tsch-01jf3x5k9m2n4p6q8r0s2t4v6w' is a task schedule's, local to its Environment and managed at /v1/task-schedules — it is never config; remove the file",
+          "path": "workflows/tsch-01jf3x5k9m2n4p6q8r0s2t4v6w.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "refused-file"
+    },
+    {
+      "files": [
+        {
+          "content": "schema_version: 99\n",
+          "path": "masterly.yaml"
+        },
+        {
+          "content": "name: Customer master\n",
+          "path": "workspaces/customer-master.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-SCHEMA-VERSION",
+          "line": 1,
+          "message": "schema_version 99 is newer than this release understands (it validates up to 2) — upgrade Masterly before applying a repository migrated to it",
+          "path": "masterly.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "schema-version-too-new"
+    },
+    {
+      "files": [
+        {
+          "content": "name: Customer master\ncolour: blue\n",
+          "path": "workspaces/customer-master.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-KEY-UNKNOWN",
+          "line": null,
+          "message": "Additional properties are not allowed ('colour' was unexpected)",
+          "path": "workspaces/customer-master.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "unknown-key"
+    },
+    {
+      "files": [
+        {
+          "content": "model: Account\nconfig:\n  passes: []\n  treshold: 0.9\n",
+          "path": "rules/match/account.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-MODEL-KEY-UNKNOWN",
+          "line": null,
+          "message": "config: unknown key 'treshold' — it is ignored on apply",
+          "path": "rules/match/account.yaml",
+          "severity": "warning"
+        }
+      ],
+      "name": "unknown-key-in-match-config"
+    },
+    {
+      "files": [
+        {
+          "content": "a: 1\n",
+          "path": "notes/readme.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-PATH-UNKNOWN",
+          "line": null,
+          "message": "Unrecognized config path — this file is ignored on apply",
+          "path": "notes/readme.yaml",
+          "severity": "warning"
+        }
+      ],
+      "name": "unknown-path"
+    },
+    {
+      "files": [
+        {
+          "content": "type: environment-settings\ndocument:\n  timezone: UTC\n  labels: {}\n  description: 42\n",
+          "path": "settings/environment.yaml"
+        }
+      ],
+      "issues": [
+        {
+          "code": "CFG-SCHEMA",
+          "line": 5,
+          "message": "document.description: an integer is not of type 'string', 'null'",
+          "path": "settings/environment.yaml",
+          "severity": "error"
+        }
+      ],
+      "name": "wrong-type-in-nested-document"
+    }
+  ],
+  "corpus_version": 1,
+  "release": "0.149.0",
+  "rule": "Each case is a file set and the issues `POST /v1/config:lint` of this release reports for it with no Environment context (no reference checks), on the day `as_of`. An offline linter conforms when, for every case, it reports no error the server does not: an issue the server reports as a warning, or does not report, is never an error offline. An offline linter may report fewer issues, and may report a value unknown to its format as a warning, and reports anything it finds under a schema marked `x-masterly-advisory` as a warning. Only config paths are linted; files outside the config surface, the agent files among them, are never sent to lint."
+}

@@ -1,0 +1,9 @@
+{
+  "paths": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".claude/skills/masterly-config/SKILL.md",
+    ".agents/skills/masterly-config/SKILL.md"
+  ],
+  "version": 1
+}

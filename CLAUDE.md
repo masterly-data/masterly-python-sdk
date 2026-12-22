@@ -11,7 +11,10 @@ text — as something a customer will read.
 ## Layout
 
 - `src/masterly/` — the package; public names are listed in `__all__` in `__init__.py`
-- `src/masterly/cli/` — the `masterly` console script (`masterly config migrate`)
+- `src/masterly/cli/` — the `masterly` console script (`masterly config`, `login`, `whoami`)
+- `src/masterly/cli/_vendored/` — the configuration format, its lint corpus and the agent files,
+  byte for byte from the backend release `provenance.json` names. Never edit them; take a newer
+  release's files whole and update the tag and the hashes with them
 - `tests/` — pytest suite; `examples/demo_data.py` — demo master-data generator
 - `scripts/check_release_record.py` — the release-record check (see `RELEASING.md`)
 - `scripts/check_approved_packages.py` — the approved-packages checker, a byte-identical copy of
