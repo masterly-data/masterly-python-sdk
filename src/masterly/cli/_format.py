@@ -17,6 +17,7 @@ standard library only, so ``schema`` and ``explain`` run without the ``cli`` ext
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
@@ -34,6 +35,11 @@ CONFIG_SUFFIXES = (".yaml", ".yml")
 SCHEMA_VERSION_FILE = "masterly.yaml"
 MODULES_FILE = "modules.yaml"
 ROOT_FILES = (SCHEMA_VERSION_FILE, MODULES_FILE)
+
+
+#: A kind's directory: named segments, each ending in a slash. Never empty and never hidden, so a
+#: format cannot claim a whole repository, or its CI, as configuration to read and send.
+_DIRECTORY = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)+")
 
 
 class FormatError(Exception):
@@ -198,7 +204,10 @@ def _well_formed(document: dict[str, Any]) -> bool:
         and all(
             isinstance(entry.get("schema"), dict)
             and isinstance(entry.get("path_aliases", []), list)
-            and all(isinstance(alias, str) for alias in entry.get("path_aliases", []))
+            and all(
+                isinstance(prefix, str) and _DIRECTORY.fullmatch(prefix)
+                for prefix in [entry["path_prefix"], *entry.get("path_aliases", [])]
+            )
             for entry in document["sections"]
         )
         and entries("deprecations", ("id", "section", "path", "replacement", "cutover"))

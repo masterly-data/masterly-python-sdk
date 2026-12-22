@@ -802,6 +802,27 @@ anything about an Environment. Every report says so, and names the release it ch
 Values in the wrong shape are described, never printed. It exits 0 with no errors (warnings
 included), 1 with errors, and 2 when the check could not run.
 
+### Check against an Environment
+
+`--remote` sends the configuration files to an Environment and reports its own check, which covers
+references between records and every rule. Nothing is applied. `format pull` fetches the format of
+the release that install runs, so that the offline check matches it.
+
+```bash
+export MASTERLY_BASE_URL=https://app.example.com
+export MASTERLY_ENVIRONMENT=your-environment-id
+export MASTERLY_TOKEN=...              # a signed-in person's token
+
+masterly config lint --remote
+masterly config format pull            # writes .masterly/config-format.json; commit it
+```
+
+`--url` and `--environment` replace the first two variables. A token is never an argument. Without
+`MASTERLY_TOKEN`, the sign-in `masterly login` keeps is used: pass the same `--tenant`,
+`--client-id` and `--scope`. The person needs the permission to manage configuration. A service
+account's token is not accepted by these two calls. Only configuration files are sent: not a
+README, a workflow or the agent files. A failed connection or a refused token exits 2.
+
 ## Command line: `masterly config explain` and `schema`
 
 What a kind of configuration document is, what its fields hold and which values they take,

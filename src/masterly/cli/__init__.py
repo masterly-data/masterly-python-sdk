@@ -3,8 +3,9 @@
 ``masterly config migrate`` moves a configuration repository to a newer schema version as a
 reviewable edit (ADR 0082, rule 5); it needs the ``cli`` extra (``pip install masterly[cli]``),
 which pulls in the YAML round-trip parser. ``masterly config lint`` checks a repository against
-the configuration format, offline, with the same extra; ``config schema`` and ``explain`` print what
-the configuration format says about a kind or a field (ADR 0160) and need no extra.
+the configuration format, offline, or with ``--remote`` asks an Environment to, with the same
+extra; ``config format pull`` fetches an install's own format; ``config schema`` and ``explain``
+print what the configuration format says about a kind or a field (ADR 0160) and need no extra.
 ``masterly login``, ``logout`` and ``whoami`` sign a
 person in to an install with Microsoft Entra ID and keep the sign-in in the operating system's
 credential store; they need the ``auth`` extra (``pip install masterly[auth]``). The client
@@ -85,9 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="check a configuration repository against the format (needs the `cli` extra)",
         description=(
             "Check every configuration file in a repository against the configuration format, "
-            "offline: no install, no token, no connection. An error is one the server of the "
+            "offline: no install, no token, no connection. With --remote, send them to the "
+            "Environment named instead and report its answer, references included; nothing is "
+            "applied. Offline, an error is one the server of the "
             "format's release reports too; a kind, a key or a value the format does not know is a "
-            "warning, since a newer release may know it. References between records and "
+            "warning, since a newer release may know it; references between records and "
             "everything about an Environment are not checked, and the report says so. Exits 0 "
             "when there is no error, 1 when there is one, 2 when the check could not run. Needs "
             "`pip install 'masterly[cli]'`."
@@ -100,6 +103,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="the repository root (default: the repository the current directory is in)",
     )
     _add_format_option(lint)
+    lint.add_argument(
+        "--remote",
+        action="store_true",
+        help="send the configuration files to an Environment and report its own, complete check",
+    )
+    _add_install_options(lint)
     output = lint.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="print the report as JSON")
     output.add_argument("--sarif", action="store_true", help="print the report as SARIF 2.1.0")
@@ -126,6 +135,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     explain.add_argument("name", metavar="kind|path|kind.field", help="what to explain")
     _add_format_option(explain)
+
+    format_ = config_commands.add_parser(
+        "format", help="work with the configuration format the other commands read"
+    )
+    format_commands = format_.add_subparsers(dest="format_command", metavar="<subcommand>")
+    pull = format_commands.add_parser(
+        "pull",
+        help="fetch an install's own configuration format into the repository",
+        description=(
+            "Fetch the configuration format of the release an install runs and write it to "
+            ".masterly/config-format.json, which lint, explain and schema then read instead of "
+            "the copy shipped with this client."
+        ),
+    )
+    pull.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="the repository root (default: the repository the current directory is in)",
+    )
+    _add_install_options(pull)
 
     login = commands.add_parser(
         "login",
@@ -181,6 +211,19 @@ def _add_format_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_install_options(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group(
+        "the install",
+        "The token is read from MASTERLY_TOKEN. Without it, the sign-in `masterly login` keeps is "
+        "used, named by the same --tenant, --client-id and --scope. A token is never an argument.",
+    )
+    group.add_argument("--url", help="the install's base URL (default: MASTERLY_BASE_URL)")
+    group.add_argument("--environment", help="the Environment id (default: MASTERLY_ENVIRONMENT)")
+    group.add_argument("--tenant", help="the Entra tenant of the kept sign-in")
+    group.add_argument("--client-id", help="the Entra client id of the kept sign-in")
+    group.add_argument("--scope", help="the delegated scope of the kept sign-in")
+
+
 def _add_entry_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--url", required=True, help="the Masterly install's base URL")
     parser.add_argument("--tenant", required=True, help="the Entra tenant (a GUID)")
@@ -210,7 +253,14 @@ def main(
     ``sleep`` and ``opener`` are the sign-in commands' HTTP transport, clock, device-code wait
     and browser opener, for the same reason."""
     parser = build_parser()
-    args = parser.parse_args(argv)
+    given = sys.argv[1:] if argv is None else list(argv)
+    if any(arg == "--token" or arg.startswith("--token=") for arg in given):
+        # Refused before argparse, whose own refusal would print the value.
+        print(
+            "masterly: a token is never taken as an argument; set MASTERLY_TOKEN", file=sys.stderr
+        )
+        return 2
+    args = parser.parse_args(given)
     if args.command in ("login", "logout", "whoami"):
         from masterly.cli import _auth
 
@@ -227,7 +277,12 @@ def main(
         run = _explain.run_schema if args.config_command == "schema" else _explain.run_explain
         return run(args)
     if args.command == "config" and args.config_command == "lint":
+        if args.remote:
+            return _run_lint_remote(args, transport=transport, clock=clock)
         return _run_lint(args, today or datetime.now(timezone.utc).date())
+    if args.command == "config" and args.config_command == "format":
+        if args.format_command == "pull":
+            return _run_format_pull(args, transport=transport, clock=clock)
     if args.command != "config" or args.config_command != "migrate":
         parser.print_help()
         return 2
@@ -257,6 +312,64 @@ def _run_lint(args: argparse.Namespace, today: date) -> int:
     )
     print(report.render("json" if args.json else "sarif" if args.sarif else "text"))
     return report.exit_code
+
+
+def _run_lint_remote(
+    args: argparse.Namespace,
+    *,
+    transport: httpx.BaseTransport | None,
+    clock: Callable[[], float] | None,
+) -> int:
+    from masterly.cli import _format, _lint, _remote
+    from masterly.cli._report import Report
+
+    root = _format.find_root(Path.cwd()) if args.path is None else Path(args.path)
+    try:
+        if args.format is not None:
+            raise _remote.RemoteError("--format is for the offline check; --remote uses its own")
+        local = _format.load_format(root)
+        with _remote.Install(args, transport=transport, clock=clock) as install:
+            found, issues, format_ = _remote.lint_remote(install, root, local)
+    except (_format.FormatError, _lint.LintError, _remote.RemoteError) as exc:
+        print(f"masterly config lint --remote: {exc}", file=sys.stderr)
+        return 2
+    served = format_ is not local
+    report = Report(
+        issues=tuple(
+            sorted([*found.issues, *issues], key=lambda issue: (issue.path, issue.line or 0))
+        ),
+        files=len(found.files),
+        checked="remote",
+        release=format_.release if served else "",
+        source=f"the Environment {install.environment} at {install.url}"
+        + (f", release {format_.release}" if served else ""),
+        codes=format_.lint_codes,
+    )
+    print(report.render("json" if args.json else "sarif" if args.sarif else "text"))
+    return report.exit_code
+
+
+def _run_format_pull(
+    args: argparse.Namespace,
+    *,
+    transport: httpx.BaseTransport | None,
+    clock: Callable[[], float] | None,
+) -> int:
+    from masterly.cli import _format, _remote
+
+    root = _format.find_root(Path.cwd()) if args.path is None else Path(args.path)
+    try:
+        with _remote.Install(args, transport=transport, clock=clock) as install:
+            format_ = _remote.pull_format(install, root)
+    except (_format.FormatError, _remote.RemoteError) as exc:
+        print(f"masterly config format pull: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"Wrote {_format.PULLED_FORMAT.as_posix()}: the config format of release "
+        f"{format_.release}, from {install.url}. Commit it so every check of this repository "
+        "uses it."
+    )
+    return 0
 
 
 def _run_migrate(args: argparse.Namespace, today: date) -> int:

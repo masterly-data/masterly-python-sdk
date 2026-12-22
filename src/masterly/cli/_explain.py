@@ -78,7 +78,7 @@ def _fail(command: str, message: object) -> int:
 def _unknown(format_: Format, what: str) -> str:
     return (
         f"{what} is unknown to the {format_.described}.\nKnown kinds: {format_.kind_names()}.\n"
-        "The Environment's own release may know it: read that release's format with --format"
+        "A newer release may know it: `masterly config format pull` fetches the Environment's own"
     )
 
 
