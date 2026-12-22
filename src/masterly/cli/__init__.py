@@ -2,7 +2,9 @@
 
 ``masterly config migrate`` moves a configuration repository to a newer schema version as a
 reviewable edit (ADR 0082, rule 5); it needs the ``cli`` extra (``pip install masterly[cli]``),
-which pulls in the YAML round-trip parser. ``masterly login``, ``logout`` and ``whoami`` sign a
+which pulls in the YAML round-trip parser. ``masterly config schema`` and ``explain`` print what
+the configuration format says about a kind or a field (ADR 0160) and need no extra.
+``masterly login``, ``logout`` and ``whoami`` sign a
 person in to an install with Microsoft Entra ID and keep the sign-in in the operating system's
 credential store; they need the ``auth`` extra (``pip install masterly[auth]``). The client
 library itself does not depend on this package, and the base ``masterly`` stays a
@@ -77,6 +79,29 @@ def build_parser() -> argparse.ArgumentParser:
             "cutover; a rename before it is listed and exits 0"
         ),
     )
+    schema = config_commands.add_parser(
+        "schema",
+        help="print the JSON Schema of a kind of configuration document",
+        description=(
+            "Print the JSON Schema a file of the kind must meet, from the configuration format. "
+            "Reads the format only: no install, no token, no extra."
+        ),
+    )
+    schema.add_argument("kind", help="the kind, such as data_models or data-models")
+    _add_format_option(schema)
+
+    explain = config_commands.add_parser(
+        "explain",
+        help="say what a kind, a field or a configuration file is",
+        description=(
+            "Print what the configuration format says about a kind of document (data_models), one "
+            "of its fields (data_models.definition.attributes.type) or the kind a file belongs to "
+            "(data-models/customer.yaml). Reads the format only: no install, no token, no extra."
+        ),
+    )
+    explain.add_argument("name", metavar="kind|path|kind.field", help="what to explain")
+    _add_format_option(explain)
+
     login = commands.add_parser(
         "login",
         help="sign in to an install as yourself (needs the `auth` extra)",
@@ -122,6 +147,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _add_format_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--format",
+        metavar="FILE",
+        help="the configuration format to read (default: .masterly/config-format.json in the "
+        "repository, else the copy shipped with this client)",
+    )
+
+
 def _add_entry_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--url", required=True, help="the Masterly install's base URL")
     parser.add_argument("--tenant", required=True, help="the Entra tenant (a GUID)")
@@ -162,6 +196,11 @@ def main(
         if args.command == "logout":
             return _auth.run_logout(args)
         return _auth.run_whoami(args, transport=transport, clock=clock)
+    if args.command == "config" and args.config_command in ("schema", "explain"):
+        from masterly.cli import _explain
+
+        run = _explain.run_schema if args.config_command == "schema" else _explain.run_explain
+        return run(args)
     if args.command != "config" or args.config_command != "migrate":
         parser.print_help()
         return 2

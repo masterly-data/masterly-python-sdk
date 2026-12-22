@@ -8,3 +8,6 @@
 # guidance from a clone alongside this one, and the settings entry that registers it. Nothing a
 # user of the package needs.
 /.claude        export-ignore
+
+# Vendored byte for byte, and tested against recorded hashes: never convert line endings.
+/src/masterly/cli/_vendored/**  -text

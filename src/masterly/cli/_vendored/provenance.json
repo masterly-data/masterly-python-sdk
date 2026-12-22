@@ -1,0 +1,13 @@
+{
+  "files": {
+    "agent-files/.agents/skills/masterly-config/SKILL.md": "72436c11e1e114570a6a1e4e5d41e6cb43518383622f6605b1c2e4ee5fb61be1",
+    "agent-files/.claude/skills/masterly-config/SKILL.md": "72436c11e1e114570a6a1e4e5d41e6cb43518383622f6605b1c2e4ee5fb61be1",
+    "agent-files/AGENTS.md": "cc27893f3194ddc8fb3c1bfceab841aaf425b1a975241d24b115085c320a3b37",
+    "agent-files/CLAUDE.md": "85fa68304b789464d2e96b81b48fe599277edd9aa5ad0aa88afe8319a29c59de",
+    "agent-files/agent-file-paths.json": "f197d6b7b6d02ab9d5b296275db1e4d5703949aed9e66f4bf2d78bdb4795d090",
+    "config-format.json": "52255307abd25e81c4bc3dc67849c101a83419fa75dddc4efa576373d1d1e09b",
+    "config-lint-corpus.json": "9be4a32fb279c25c1de9cff2ac64079e2bd3ec911df7cf9a9769e06048b00f7d"
+  },
+  "source": "masterly-application-backend docs/contract/",
+  "tag": "v0.149.0"
+}

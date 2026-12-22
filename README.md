@@ -778,6 +778,23 @@ that could belong in more than one place — is listed under the diff for you to
 Nothing is committed: review the diff, then commit it. The warning's trailing id, such as
 `(data_models.attribute.historized)`, names the migration step that performs the change.
 
+## Command line: `masterly config explain` and `schema`
+
+What a kind of configuration document is, what its fields hold and which values they take,
+printed from the configuration format the server publishes. Neither command needs an install, a
+token or an extra, and neither uses the network.
+
+```bash
+masterly config explain data_models                              # a kind
+masterly config explain data_models.definition.attributes.type   # a field, at any depth
+masterly config explain data-models/customer.yaml                # the kind a file belongs to
+masterly config schema data_models                               # its JSON Schema, for tools
+```
+
+The format ships with this client, taken unedited from a Masterly release, and every command
+names the release it read. A `.masterly/config-format.json` in the repository is used instead
+when there is one, and `--format FILE` wins over both. An unknown kind or field exits 2.
+
 ## Command line: `masterly login`, `logout` and `whoami`
 
 Sign in to an install as yourself from a shell. These three commands need the `auth` extra
