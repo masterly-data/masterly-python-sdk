@@ -2,7 +2,8 @@
 
 ``masterly config migrate`` moves a configuration repository to a newer schema version as a
 reviewable edit (ADR 0082, rule 5); it needs the ``cli`` extra (``pip install masterly[cli]``),
-which pulls in the YAML round-trip parser. ``masterly config schema`` and ``explain`` print what
+which pulls in the YAML round-trip parser. ``masterly config lint`` checks a repository against
+the configuration format, offline, with the same extra; ``config schema`` and ``explain`` print what
 the configuration format says about a kind or a field (ADR 0160) and need no extra.
 ``masterly login``, ``logout`` and ``whoami`` sign a
 person in to an install with Microsoft Entra ID and keep the sign-in in the operating system's
@@ -79,6 +80,30 @@ def build_parser() -> argparse.ArgumentParser:
             "cutover; a rename before it is listed and exits 0"
         ),
     )
+    lint = config_commands.add_parser(
+        "lint",
+        help="check a configuration repository against the format (needs the `cli` extra)",
+        description=(
+            "Check every configuration file in a repository against the configuration format, "
+            "offline: no install, no token, no connection. An error is one the server of the "
+            "format's release reports too; a kind, a key or a value the format does not know is a "
+            "warning, since a newer release may know it. References between records and "
+            "everything about an Environment are not checked, and the report says so. Exits 0 "
+            "when there is no error, 1 when there is one, 2 when the check could not run. Needs "
+            "`pip install 'masterly[cli]'`."
+        ),
+    )
+    lint.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="the repository root (default: the repository the current directory is in)",
+    )
+    _add_format_option(lint)
+    output = lint.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="print the report as JSON")
+    output.add_argument("--sarif", action="store_true", help="print the report as SARIF 2.1.0")
+
     schema = config_commands.add_parser(
         "schema",
         help="print the JSON Schema of a kind of configuration document",
@@ -201,10 +226,37 @@ def main(
 
         run = _explain.run_schema if args.config_command == "schema" else _explain.run_explain
         return run(args)
+    if args.command == "config" and args.config_command == "lint":
+        return _run_lint(args, today or datetime.now(timezone.utc).date())
     if args.command != "config" or args.config_command != "migrate":
         parser.print_help()
         return 2
     return _run_migrate(args, today or datetime.now(timezone.utc).date())
+
+
+def _run_lint(args: argparse.Namespace, today: date) -> int:
+    from masterly.cli import _format, _lint
+    from masterly.cli._report import Report
+
+    root = _format.find_root(Path.cwd()) if args.path is None else Path(args.path)
+    try:
+        format_ = _format.load_format(root, args.format)
+        found = _lint.collect(root, format_)
+        issues = [*found.issues, *_lint.lint_files(found.files, format_, today)]
+    except (_format.FormatError, _lint.LintError) as exc:
+        print(f"masterly config lint: {exc}", file=sys.stderr)
+        return 2
+    report = Report(
+        issues=tuple(sorted(issues, key=lambda issue: (issue.path, issue.line or 0))),
+        files=len(found.files),
+        checked="offline",
+        release=format_.release,
+        source=format_.source,
+        codes=format_.lint_codes,
+        not_checked=_lint.NOT_CHECKED,
+    )
+    print(report.render("json" if args.json else "sarif" if args.sarif else "text"))
+    return report.exit_code
 
 
 def _run_migrate(args: argparse.Namespace, today: date) -> int:

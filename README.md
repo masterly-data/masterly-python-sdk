@@ -778,6 +778,30 @@ that could belong in more than one place — is listed under the diff for you to
 Nothing is committed: review the diff, then commit it. The warning's trailing id, such as
 `(data_models.attribute.historized)`, names the migration step that performs the change.
 
+## Command line: `masterly config lint`
+
+Check a configuration repository before you commit it. The check runs offline: it needs no
+install and no token, and opens no connection.
+
+```bash
+pip install 'masterly[cli]'
+
+masterly config lint                   # the repository the current directory is in
+masterly config lint path/to/repo      # another one
+masterly config lint --json            # for a script; --sarif for CI annotations
+```
+
+It checks each file against the configuration format of a named Masterly release: the YAML, the
+directory, the keys, types and allowed values, duplicates, and shapes that are deprecated or
+renamed. An **error** is one the server of that release reports too. A kind, a key or a value the
+format does not know is a **warning**, because a newer release may know it. Each issue carries a
+stable code (`CFG-...`) and, where there is one, the `masterly config explain` command for it.
+
+It does not check whether the records a file refers to exist, rules a schema cannot state, or
+anything about an Environment. Every report says so, and names the release it checked against.
+Values in the wrong shape are described, never printed. It exits 0 with no errors (warnings
+included), 1 with errors, and 2 when the check could not run.
+
 ## Command line: `masterly config explain` and `schema`
 
 What a kind of configuration document is, what its fields hold and which values they take,
