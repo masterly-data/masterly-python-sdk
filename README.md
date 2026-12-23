@@ -782,7 +782,8 @@ A retired field is moved at any schema version. `dq_rules.scan_minutes` is the f
 quality rule set's `config.scan_minutes` is removed, and its cadence becomes a scan pipeline,
 `pipelines/dq-scan-<model>.yaml`. The pipeline is named after the rule set's `model:`, and gets
 `-2`, `-3` and so on when that name is taken. It has one `dq.scan` step for the model and a
-`definition.triggers.cron` that starts at minute 0 and hour 0. A cadence that a cron cannot
+`definition.triggers.cron` that starts at minute 0 and hour 0, spelled as the server spells a
+generated cron: `0-59/15 * * * *` runs when `*/15 * * * *` does. A cadence that a cron cannot
 repeat exactly is rounded **up** to the next one that it can, so the scan never runs more often
 than it did. For example, 45 minutes becomes `0 * * * *`. The summary lists every generated
 pipeline with its cron, and for each rounded cadence it names the next shorter cron that is

@@ -323,12 +323,13 @@ class ScanCron:
 
 
 def _cron_every(minutes: int) -> str:
+    """In the server's spelling (``0-59/15``): it reads ``*/15`` as a user's edit of the cron."""
     if minutes < 60:
-        return f"*/{minutes} * * * *"
+        return f"0-59/{minutes} * * * *"
     if minutes == 60:
         return "0 * * * *"
     if minutes < 1440:
-        return f"0 */{minutes // 60} * * *"
+        return f"0 0-23/{minutes // 60} * * *"
     return "0 0 * * *"
 
 

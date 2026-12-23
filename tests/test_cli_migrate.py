@@ -975,7 +975,7 @@ _GENERATED_CUSTOMER = (
     " (ADR 0155)\n"
     "definition:\n"
     "  triggers:\n"
-    "    cron: '*/15 * * * *'\n"
+    "    cron: 0-59/15 * * * *\n"
     "  steps:\n"
     "    - id: scan\n"
     "      kind: dq.scan\n"
@@ -1027,27 +1027,27 @@ def test_the_retirement_table_holds_exactly_the_scan_minutes_retirement() -> Non
 @pytest.mark.parametrize(
     ("minutes", "cron", "rounded"),
     [
-        (5, "*/5 * * * *", False),
-        (6, "*/6 * * * *", False),
-        (10, "*/10 * * * *", False),
-        (12, "*/12 * * * *", False),
-        (15, "*/15 * * * *", False),
-        (20, "*/20 * * * *", False),
-        (30, "*/30 * * * *", False),
+        (5, "0-59/5 * * * *", False),
+        (6, "0-59/6 * * * *", False),
+        (10, "0-59/10 * * * *", False),
+        (12, "0-59/12 * * * *", False),
+        (15, "0-59/15 * * * *", False),
+        (20, "0-59/20 * * * *", False),
+        (30, "0-59/30 * * * *", False),
         (60, "0 * * * *", False),
-        (120, "0 */2 * * *", False),
-        (180, "0 */3 * * *", False),
-        (240, "0 */4 * * *", False),
-        (360, "0 */6 * * *", False),
-        (480, "0 */8 * * *", False),
-        (720, "0 */12 * * *", False),
+        (120, "0 0-23/2 * * *", False),
+        (180, "0 0-23/3 * * *", False),
+        (240, "0 0-23/4 * * *", False),
+        (360, "0 0-23/6 * * *", False),
+        (480, "0 0-23/8 * * *", False),
+        (720, "0 0-23/12 * * *", False),
         (1440, "0 0 * * *", False),
-        (7, "*/10 * * * *", True),
-        (25, "*/30 * * * *", True),
+        (7, "0-59/10 * * * *", True),
+        (25, "0-59/30 * * * *", True),
         (31, "0 * * * *", True),
         (45, "0 * * * *", True),
-        (61, "0 */2 * * *", True),
-        (500, "0 */12 * * *", True),
+        (61, "0 0-23/2 * * *", True),
+        (500, "0 0-23/12 * * *", True),
         (721, "0 0 * * *", True),
         (1439, "0 0 * * *", True),
     ],
@@ -1064,8 +1064,8 @@ def test_scan_cron_is_exact_where_a_cron_can_be_and_rounds_up_otherwise(
 
 
 def test_scan_cron_names_the_next_shorter_cadence_and_refuses_values_out_of_range() -> None:
-    assert _schema.scan_cron(45).shorter_cron == "*/30 * * * *"
-    assert _schema.scan_cron(7).shorter_cron == "*/6 * * * *"
+    assert _schema.scan_cron(45).shorter_cron == "0-59/30 * * * *"
+    assert _schema.scan_cron(7).shorter_cron == "0-59/6 * * * *"
     assert _schema.scan_cron(5).shorter_cron is None
     for bad in (4, 1441):
         with pytest.raises(ValueError):
@@ -1098,7 +1098,7 @@ def test_scan_minutes_becomes_a_generated_scan_pipeline(
     assert pipeline["description"] == (
         "Scheduled data quality scan, migrated from the rule set's scan_minutes (ADR 0155)"
     )
-    assert pipeline["definition"]["triggers"] == {"cron": "*/15 * * * *"}
+    assert pipeline["definition"]["triggers"] == {"cron": "0-59/15 * * * *"}
     assert pipeline["definition"]["steps"] == [
         {"id": "scan", "kind": "dq.scan", "params": {"model": "Customer"}, "depends_on": []}
     ]
@@ -1106,9 +1106,8 @@ def test_scan_minutes_becomes_a_generated_scan_pipeline(
     assert "--- /dev/null\n+++ b/pipelines/dq-scan-Customer.yaml\n" in out
     assert "-  scan_minutes: 15   # how often to scan\n" in out
     assert "dq_rules.scan_minutes: a scheduled scan is a pipeline" in out
-    assert (
-        "  pipelines/dq-scan-Customer.yaml: dq-scan-Customer scans Customer on cron '*/15 * * * *'"
-    ) in out
+    listed = "  pipelines/dq-scan-Customer.yaml: dq-scan-Customer scans Customer on cron "
+    assert listed + "'0-59/15 * * * *'" in out
     assert "rounded" not in out
 
 
@@ -1135,14 +1134,14 @@ def test_every_generated_pipeline_is_listed_with_its_cron_and_a_rounded_cadence_
 
     assert main(["config", "migrate", str(root)]) == 0
     out = capsys.readouterr().out
-    assert "pipelines/dq-scan-Customer.yaml: dq-scan-Customer scans Customer on cron '*/15" in out
+    assert "dq-scan-Customer.yaml: dq-scan-Customer scans Customer on cron '0-59/15 * * * *'" in out
     assert (
         "pipelines/dq-scan-Supplier.yaml: dq-scan-Supplier scans Supplier on cron '0 * * * *'"
     ) in out
     assert "pipelines/dq-scan-Site-2.yaml: dq-scan-Site-2 scans Site on cron '0 0 * * *'" in out
     assert (
         "    scan_minutes 45 has no exact cron, so it was rounded up to every 60 minutes; the "
-        "next shorter exact cadence is every 30 minutes, cron '*/30 * * * *'"
+        "next shorter exact cadence is every 30 minutes, cron '0-59/30 * * * *'"
     ) in out
     assert out.count("rounded up") == 1
     assert _tree(root)["pipelines/dq-scan-Site.yaml"] == before["pipelines/dq-scan-Site.yaml"]
@@ -1283,7 +1282,7 @@ def test_two_rule_sets_for_one_model_generate_one_pipeline(
     tree = _tree(root)
     assert [p for p in tree if p.startswith("pipelines/")] == ["pipelines/dq-scan-Customer.yaml"]
     generated = _safe_load(tree["pipelines/dq-scan-Customer.yaml"].decode())
-    assert generated["definition"]["triggers"] == {"cron": "*/30 * * * *"}
+    assert generated["definition"]["triggers"] == {"cron": "0-59/30 * * * *"}
     assert (
         "scan_minutes 15 in rules/data-quality/customer.yaml was discarded: the longest of the "
         "model's cadences, scan_minutes 30, is kept" in out
@@ -1343,7 +1342,7 @@ def test_a_cadence_left_in_place_does_not_count_toward_the_longest(
     tree = _tree(root)
     assert tree["rules/data-quality/customer-a.yaml"].decode() == refused
     generated = _safe_load(tree["pipelines/dq-scan-Customer.yaml"].decode())
-    assert generated["definition"]["triggers"] == {"cron": "*/30 * * * *"}
+    assert generated["definition"]["triggers"] == {"cron": "0-59/30 * * * *"}
     discarded = [line for line in out.splitlines() if "was discarded" in line]
     assert discarded == [
         "    scan_minutes 15 in rules/data-quality/customer.yaml was discarded: the longest of "
