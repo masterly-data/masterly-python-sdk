@@ -219,6 +219,10 @@ def _add_install_options(parser: argparse.ArgumentParser) -> None:
     )
     group.add_argument("--url", help="the install's base URL (default: MASTERLY_BASE_URL)")
     group.add_argument("--environment", help="the Environment id (default: MASTERLY_ENVIRONMENT)")
+    group.add_argument(
+        "--organization",
+        help="the Organization id (default: MASTERLY_ORGANIZATION); needed with a kept sign-in",
+    )
     group.add_argument("--tenant", help="the Entra tenant of the kept sign-in")
     group.add_argument("--client-id", help="the Entra client id of the kept sign-in")
     group.add_argument("--scope", help="the delegated scope of the kept sign-in")

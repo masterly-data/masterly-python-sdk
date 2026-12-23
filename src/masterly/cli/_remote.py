@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 TOKEN_VARIABLE = "MASTERLY_TOKEN"  # noqa: S105 - the variable's name, not a token
 URL_VARIABLE = "MASTERLY_BASE_URL"
 ENVIRONMENT_VARIABLE = "MASTERLY_ENVIRONMENT"
+ORGANIZATION_VARIABLE = "MASTERLY_ORGANIZATION"
 
 #: The server queues a check behind others for up to 30 seconds before it starts.
 _TIMEOUT = httpx.Timeout(120.0, connect=10.0)
@@ -65,12 +66,24 @@ class Install:
         if not environment.isascii() or not environment.isprintable():
             raise RemoteError("the Environment id is not one")
         self.environment = environment
+        organization = (args.organization or environ.get(ORGANIZATION_VARIABLE) or "").strip()
+        if not organization.isascii() or (organization and not organization.isprintable()):
+            raise RemoteError("the Organization id is not one")
         token: str | TokenProvider
         if environ.get(TOKEN_VARIABLE, "").strip():
             token = _checked_token(environ[TOKEN_VARIABLE])
         else:
             token = _cached_sign_in(args, self.url, transport, clock)
-        self._client = Client(self.url, token, environment, transport=transport)
+            # The sign-in names a person, not an Organization, and the install picks none for
+            # them: without this it refuses the call.
+            if not organization:
+                raise RemoteError(
+                    "name the Organization with --organization or "
+                    f"{ORGANIZATION_VARIABLE}: a `masterly login` sign-in does not name one"
+                )
+        self._client = Client(
+            self.url, token, environment, organization=organization or None, transport=transport
+        )
         self._client._http.timeout = _TIMEOUT
 
     def __enter__(self) -> Install:
@@ -147,7 +160,8 @@ def _refusal(exc: ApiError, url: str) -> str:
     if exc.status_code == 401:
         return (
             f"{text}\nThe token must be a signed-in person's, and still valid. A service "
-            "account's token is not accepted here."
+            "account's token is not accepted here, and an older release does not accept a "
+            "`masterly login` sign-in."
         )
     if exc.status_code == 403:
         return f"{text}\nThis needs the permission to manage configuration in the Environment."

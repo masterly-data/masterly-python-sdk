@@ -819,7 +819,9 @@ masterly config format pull            # writes .masterly/config-format.json; co
 
 `--url` and `--environment` replace the first two variables. A token is never an argument. Without
 `MASTERLY_TOKEN`, the sign-in `masterly login` keeps is used: pass the same `--tenant`,
-`--client-id` and `--scope`. The person needs the permission to manage configuration. A service
+`--client-id` and `--scope`, and name the Organization with `--organization` or
+`MASTERLY_ORGANIZATION`, because that sign-in does not name one. An install on an older release
+does not accept it here and answers 401; use `MASTERLY_TOKEN` there. The person needs the permission to manage configuration. A service
 account's token is not accepted by these two calls. Only configuration files are sent: not a
 README, a workflow or the agent files. A failed connection or a refused token exits 2.
 

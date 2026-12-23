@@ -80,6 +80,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("MASTERLY_TOKEN", TOKEN)
     monkeypatch.setenv("MASTERLY_BASE_URL", API)
     monkeypatch.setenv("MASTERLY_ENVIRONMENT", "env_1")
+    monkeypatch.delenv("MASTERLY_ORGANIZATION", raising=False)
     return tmp_path
 
 
@@ -255,12 +256,24 @@ def test_a_format_file_and_remote_do_not_mix(repo: Path) -> None:
 
 
 def _combined(entra: _Entra, server: Server) -> httpx.MockTransport:
-    return httpx.MockTransport(
-        lambda r: server.handle(r) if str(r.url).startswith(API) else entra.handler(r)
-    )
+    """An install that, as the server does, refuses a person's Entra token when the request does
+    not name exactly one Organization."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if not str(request.url).startswith(API):
+            return entra.handler(request)
+        if request.headers.get_list("X-Masterly-Organization") != ["org_1"]:
+            return httpx.Response(422, json={"error": {"code": "ORGANIZATION_REQUIRED"}})
+        return server.handle(request)
+
+    return httpx.MockTransport(handle)
 
 
+@pytest.mark.parametrize("by", ["argument", "variable"])
+@pytest.mark.parametrize("command", [["lint", "--remote"], ["format", "pull"]])
 def test_the_kept_sign_in_is_refreshed_and_none_is_started(
+    by: str,
+    command: list[str],
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,
     keyring_backend: MemoryKeyring,
@@ -271,7 +284,11 @@ def test_the_kept_sign_in_is_refreshed_and_none_is_started(
         {"v": 1, "refresh_token": REFRESH_A}
     )
     entra, server = _Entra(refreshes=[_issued(ACCESS_A, REFRESH_B)]), Server()
-    command = ["config", "lint", "--remote", *SIGN_IN]
+    command = ["config", *command, *SIGN_IN]
+    if by == "argument":
+        command += ["--organization", "org_1"]
+    else:
+        monkeypatch.setenv("MASTERLY_ORGANIZATION", "org_1")
     assert main(command, transport=_combined(entra, server), clock=_Clock()) == 0
     assert entra.kinds() == ["discovery", "refresh"]
     assert {r.headers["Authorization"] for r in server.requests} == {f"Bearer {ACCESS_A}"}
@@ -286,6 +303,7 @@ def test_an_expired_or_absent_sign_in_exits_2(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.delenv("MASTERLY_TOKEN")
+    monkeypatch.setenv("MASTERLY_ORGANIZATION", "org_1")
     command, server = ["config", "lint", "--remote", *SIGN_IN], Server()
     assert main(command, transport=_combined(_Entra(), server), clock=_Clock()) == 2
     assert "masterly login" in capsys.readouterr().err
@@ -297,6 +315,31 @@ def test_an_expired_or_absent_sign_in_exits_2(
     err = capsys.readouterr().err
     assert "sign-in" in err and REFRESH_A not in err and "Traceback" not in err
     assert "device" not in entra.kinds() and server.requests == []
+
+
+def test_a_kept_sign_in_without_an_organization_is_refused_before_any_call(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keyring_backend: MemoryKeyring,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("MASTERLY_TOKEN")
+    keyring_backend.entries[(f"masterly:{API}:{TENANT}", CLIENT_ID)] = json.dumps(
+        {"v": 1, "refresh_token": REFRESH_A}
+    )
+    entra, server = _Entra(), Server()
+    command = ["config", "lint", "--remote", *SIGN_IN]
+    assert main(command, transport=_combined(entra, server), clock=_Clock()) == 2
+    assert "MASTERLY_ORGANIZATION" in capsys.readouterr().err
+    assert entra.requests == [] and server.requests == []
+
+
+@pytest.mark.parametrize("given", [None, "org_1"])
+def test_with_a_token_the_organization_is_optional(repo: Path, given: str | None) -> None:
+    server = Server()
+    command = ["config", "lint", "--remote", *(["--organization", given] if given else [])]
+    assert main(command, transport=server.transport) == 0
+    assert {r.headers.get("X-Masterly-Organization") for r in server.requests} == {given}
 
 
 # --- format pull -------------------------------------------------------------------------------
