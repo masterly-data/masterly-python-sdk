@@ -1,5 +1,6 @@
 """The configuration repository's shape, as the migrate command knows it: the layout, the
-schema version and its declaration file, and the table of migrations between versions.
+schema version and its declaration file, the table of migrations between versions, and the
+tables of renames and retired fields that apply at any version.
 
 This mirrors the server's own knowledge (`modules/configuration/evolution.py` and the GitOps
 routing table in `masterly-application-backend`). Both sides read the same two things — the
@@ -257,6 +258,97 @@ RENAMES: tuple[RenameRule, ...] = (
         where=(("kind", "in_reference"),),
     ),
 )
+
+
+# ---------------------------------------------------------------------------------------------
+# Retirements. A retired field is not a schema version either: the server warns on it through a
+# dated window (ADR 0082), and the edit that replaces it is more than a drop — it moves the
+# value into a new file. So it has its own table, applies at any declared version, never moves
+# the version or touches ``masterly.yaml``, and fails ``--check`` on any date: the field still
+# runs, but a repository that carries it is not on the shape the product now writes.
+
+_SCAN_MINUTES_ANNOUNCED = date(2026, 11, 24)  # ADR 0155, accepted
+
+
+@dataclass(frozen=True)
+class RetirementRule:
+    """One retired field, under the id the server's linter ends its warning with. ``path`` is
+    where the field sits in a document of ``section``, in the path language above."""
+
+    id: str
+    section: str
+    path: str
+    announced: date
+    why: str
+
+
+#: Every retired field this client moves. ``tests/test_cli_migrate.py`` holds the table to its
+#: ids and sections.
+RETIREMENTS: tuple[RetirementRule, ...] = (
+    RetirementRule(
+        id="dq_rules.scan_minutes",
+        section="dq_rules",
+        path="config.scan_minutes",
+        announced=_SCAN_MINUTES_ANNOUNCED,
+        why=(
+            "a scheduled scan is a pipeline (ADR 0155 §2); the rule set's cadence becomes a "
+            "generated scan pipeline in pipelines/"
+        ),
+    ),
+)
+
+#: The cadences, in minutes, a cron with a fixed phase repeats at exactly: the divisors of an
+#: hour from 5 up, the hour, the divisors of a day in whole hours, and the day.
+SCAN_CADENCES: tuple[int, ...] = (5, 6, 10, 12, 15, 20, 30, 60, 120, 180, 240, 360, 480, 720, 1440)
+SCAN_MINUTES_MIN = 5
+SCAN_MINUTES_MAX = 1440
+
+#: The generated scan pipeline's description (ADR 0155 §2).
+SCAN_PIPELINE_DESCRIPTION = (
+    "Scheduled data quality scan, migrated from the rule set's scan_minutes (ADR 0155)"
+)
+
+
+@dataclass(frozen=True)
+class ScanCron:
+    """The cron a ``scan_minutes`` value becomes: the cadence it runs at (``minutes``), whether
+    that is longer than the value asked for (``rounded``), and the next shorter exact cadence
+    with its cron, for a customer who would rather scan more often than less."""
+
+    minutes: int
+    cron: str
+    rounded: bool
+    shorter_minutes: int | None
+    shorter_cron: str | None
+
+
+def _cron_every(minutes: int) -> str:
+    """In the server's spelling (``0-59/15``): it reads ``*/15`` as a user's edit of the cron."""
+    if minutes < 60:
+        return f"0-59/{minutes} * * * *"
+    if minutes == 60:
+        return "0 * * * *"
+    if minutes < 1440:
+        return f"0 0-23/{minutes // 60} * * *"
+    return "0 0 * * *"
+
+
+def scan_cron(scan_minutes: int) -> ScanCron:
+    """The cron for an interval of ``scan_minutes``, at minute 0 and hour 0. An interval no cron
+    repeats at exactly is rounded **up** to the next one that does, so a scan never runs (and is
+    never metered) more often than it did. ValueError outside 5 to 1440."""
+    if not SCAN_MINUTES_MIN <= scan_minutes <= SCAN_MINUTES_MAX:
+        raise ValueError(f"scan_minutes {scan_minutes} is outside 5 to 1440")
+    index = next(i for i, cadence in enumerate(SCAN_CADENCES) if cadence >= scan_minutes)
+    minutes = SCAN_CADENCES[index]
+    shorter = SCAN_CADENCES[index - 1] if index > 0 else None
+    return ScanCron(
+        minutes=minutes,
+        cron=_cron_every(minutes),
+        rounded=minutes != scan_minutes,
+        shorter_minutes=shorter,
+        shorter_cron=_cron_every(shorter) if shorter is not None else None,
+    )
 
 
 def migrations_between(from_version: int, to_version: int) -> list[Migration]:
