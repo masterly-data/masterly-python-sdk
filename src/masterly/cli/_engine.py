@@ -7,7 +7,8 @@ each configuration document the repository holds, writes the declaration, and pr
 unified diff of what it changed. The working tree is the customer's; the commit is theirs.
 The renames and the retired fields (``_schema.RENAMES``, ``_schema.RETIREMENTS``) apply at any
 declared version; a retired field can also create a file, such as a generated scan pipeline,
-which is only ever created exclusively.
+which is only ever created exclusively. A retired field the command has to leave in place holds
+the version it declares below the one that removes the field, as the server's export does.
 
 Two things about how it edits:
 
@@ -133,7 +134,9 @@ class Change:
 
 @dataclass(frozen=True)
 class Plan:
-    """What a migration would do: the versions it moves between and the files it rewrites."""
+    """What a migration would do: the versions it moves between and the files it rewrites.
+    ``to_version`` is the version the repository ends on, which is below the one asked for while
+    a retired field is left in place; ``held_by`` are the retirements that keep it there."""
 
     root: Path
     from_version: int
@@ -143,6 +146,7 @@ class Plan:
     skipped: tuple[str, ...] = ()
     """Symbolic links under the layout's directories, relative to ``root``. They are neither
     read nor written: a link can lead out of the repository."""
+    held_by: tuple[RetirementRule, ...] = ()
 
     @property
     def is_noop(self) -> bool:
@@ -170,7 +174,8 @@ class Plan:
 
 def plan(root: Path, *, to_version: int | None = None) -> Plan:
     """Compute the migration of the repository at ``root`` to ``to_version`` (the newest this
-    client knows by default) without writing anything."""
+    client knows by default) without writing anything. A retired field that has to be left in
+    place lowers the target to the last version that carries it, never below the declared one."""
     yaml = _load_yaml()
     root = root.resolve()
     if not root.is_dir():
@@ -195,6 +200,27 @@ def plan(root: Path, *, to_version: int | None = None) -> Plan:
             f"{_quote_path(str(root))} does not look like a Masterly configuration repository: no "
             f"{SCHEMA_VERSION_FILE}, no modules.yaml and no configuration directory"
         )
+    changes, left = _document_changes(root, documents, skipped, from_version, target, yaml)
+    held_at = max(from_version, min([target, *(rule.removed_in - 1 for rule in left)]))
+    held_by = tuple(rule for rule in left if held_at < rule.removed_in <= target)
+    if held_at < target:  # without the steps of the versions that are not declared after all
+        target = held_at
+        changes, _ = _document_changes(root, documents, skipped, from_version, target, yaml)
+    if target != from_version or not declared:
+        changes.append(_declaration_change(root, target, yaml))
+    return Plan(root, from_version, target, declared, tuple(changes), skipped, held_by)
+
+
+def _document_changes(
+    root: Path,
+    documents: list[tuple[str, str]],
+    skipped: tuple[str, ...],
+    from_version: int,
+    target: int,
+    yaml: Any,
+) -> tuple[list[Change], list[RetirementRule]]:
+    """The changes to the configuration documents for a move to ``target``, the declaration not
+    included, and the retirements whose field at least one document keeps."""
     try:
         migrations = _schema.migrations_between(from_version, target)
     except LookupError as exc:
@@ -210,10 +236,8 @@ def plan(root: Path, *, to_version: int | None = None) -> Plan:
         if after != before or notes:
             changes.append(Change(relative, before, after, tuple(notes)))
     changes.extend(_rename_changes(root, documents, changes, yaml))
-    _retirement_changes(root, documents, skipped, changes, yaml)
-    if target != from_version or not declared:
-        changes.append(_declaration_change(root, target, yaml))
-    return Plan(root, from_version, target, declared, tuple(changes), skipped)
+    left = _retirement_changes(root, documents, skipped, changes, yaml)
+    return changes, left
 
 
 def write(plan_: Plan) -> None:
@@ -224,8 +248,9 @@ def write(plan_: Plan) -> None:
     refused.
 
     A new file (no ``before``) is created exclusively too. Generated pipelines are written
-    first, then the rest in the plan's order, a new declaration last: a write that stops halfway
-    leaves a cadence scheduled twice for a rerun to settle, never one lost or a version declared."""
+    first, then the rest in the plan's order, the declaration last, new or edited: a write that
+    stops halfway leaves a cadence scheduled twice for a rerun to settle, never one lost or a
+    version declared."""
     root = plan_.root
     for change in plan_.changes:  # refuse before the first write, not halfway through
         _guard(root, root / change.path)
@@ -326,6 +351,12 @@ def describe(plan_: Plan, migrations: list[Migration] | None = None) -> str:
         )
     for retired in plan_.pending_retirements():
         lines.append(f"  - {retired.id}: {retired.why}")
+    for held in plan_.held_by:
+        lines.append(
+            f"The schema version stays at {plan_.to_version}: version {held.removed_in} does not "
+            f"carry {held.path}, and at least one file still does (see its note below). Settle "
+            "those files by hand, then run the command again."
+        )
     generated = [(c.path, c.pipeline) for c in plan_.changes if c.pipeline is not None]
     if generated:
         lines.append("Generated scan pipelines, each with its cron:")
@@ -682,12 +713,16 @@ def _retirement_changes(
     skipped: tuple[str, ...],
     changes: list[Change],
     yaml: Any,
-) -> None:
+) -> list[RetirementRule]:
     """The retired fields, after the migrations and renames, edited into ``changes`` in place: a
     file an earlier change already rewrote is carried on from that change, and a file a
-    retirement generates is added after the one it came from."""
-    for rule in _schema.RETIREMENTS:
-        _RETIRE[rule.id](root, rule, documents, skipped, changes, yaml)
+    retirement generates is added after the one it came from. Returns the retirements whose
+    field was left in place in at least one file."""
+    return [
+        rule
+        for rule in _schema.RETIREMENTS
+        if _RETIRE[rule.id](root, rule, documents, skipped, changes, yaml)
+    ]
 
 
 def _retire_scan_minutes(
@@ -697,7 +732,8 @@ def _retire_scan_minutes(
     skipped: tuple[str, ...],
     changes: list[Change],
     yaml: Any,
-) -> None:
+) -> bool:
+    """Move every rule set's cadence into a scan pipeline; True when one was left in place."""
     field_name = rule.path.rsplit(".", 1)[-1]
     found: list[_Cadence] = []
     for relative, section in documents:
@@ -715,7 +751,7 @@ def _retire_scan_minutes(
                 model = document.get("model")
                 found.append(_Cadence(relative, text, document, holder, key, model, holder[key]))
     if not found:
-        return
+        return False
     pipelines = _read_pipelines(root, documents, skipped, yaml)
     refusals = {c.relative: _scan_refusal(c.model, c.minutes, pipelines) for c in found}
     movable = [c for c in found if refusals[c.relative] is None]
@@ -774,6 +810,7 @@ def _retire_scan_minutes(
         ]
         if generated is not None:
             changes.append(generated)
+    return len(movable) < len(found)
 
 
 def _scan_refusal(model: Any, minutes: Any, pipelines: _Pipelines) -> str | None:

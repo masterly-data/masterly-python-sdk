@@ -771,7 +771,7 @@ masterly config migrate --check        # exit 1 when a migration is pending — 
 ```
 
 The repository's schema version is declared in `masterly.yaml` at its root
-(`schema_version: 1`); a repository from before that file existed is on version 1, and the
+(`schema_version: 2`); a repository from before that file existed is on version 1, and the
 first run adds the file. Only the files a migration step changes are rewritten, keeping their
 comments, key order, quoting and indentation; what a step cannot do mechanically — a value
 that could belong in more than one place — is listed under the diff for you to place by hand.
@@ -794,6 +794,14 @@ the existing one. Check that it is not paused in the Environment: if it is, the 
 be scanned. A rule set the command cannot move is left as it is, with a note. That covers a
 rule set with no `model:`, a model that cannot be a file name, or a cadence outside 5 to 1440.
 `--check` fails while any rule set still carries the field; a null value counts as absent.
+
+Schema version 2 is the newest, and it no longer carries `scan_minutes`. A run declares it in
+`masterly.yaml` once no rule set has a cadence left, so `--check` exits 1 on a version 1
+repository until version 2 is declared. While a cadence is left in place, the version stays at 1
+and the summary says why: Masterly refuses the field in a repository that declares version 2.
+Settle that rule set by hand and run the command again. A repository that already declares
+version 2 is never moved back. An install older than Masterly 0.148.0 does not read version 2, so
+pass `--to 1` for it, with `--check` as well: cadences are still moved, and the version stays at 1.
 
 ## Command line: `masterly login`, `logout` and `whoami`
 
