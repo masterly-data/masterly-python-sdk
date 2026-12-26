@@ -1,11 +1,11 @@
 """`masterly config migrate` (ADR 0082, rule 5): the mechanical edit as a diff the customer
 reviews, over a customer-shaped multi-file repository.
 
-The migration table is empty on `main` (the current schema is version 1 and nothing has been
-removed from it yet), so the migration the version tests run is SYNTHETIC — a 1 -> 2 step set
-patched into the table, shaped like the first real ones will be: the `historized` attribute
-flag dropped, a key renamed, and a rewrite that reports what it cannot place. The renames
-(ADR 0146 §4) are not versions, and their tests run the real table.
+The real version 2 removes one field, a rule set's `scan_minutes`, and its edit is a retirement,
+so its migration has no steps. The tests of the steps therefore run a SYNTHETIC migration — a
+1 -> 2 step set patched into the table: the `historized` attribute flag dropped, a key renamed,
+and a rewrite that reports what it cannot place. The renames (ADR 0146 §4) are not versions;
+their tests, and those of version 2 and its retirement, run the real tables.
 """
 
 from __future__ import annotations
@@ -328,7 +328,7 @@ _RULE = (
     "    severity: error\n"
 )
 _RENAME_REPO = {
-    "masterly.yaml": "schema_version: 1\n",
+    "masterly.yaml": "schema_version: 2\n",
     "modules.yaml": "activated: []\n",
     "README.md": "# Config\n",
     "reference/countries.yaml": _COUNTRIES,
@@ -566,17 +566,17 @@ def test_a_rename_on_reference_lists_visits_both_directories(
 def test_a_repository_without_a_declaration_gains_one_at_the_current_version(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """With the real (empty) table, the only edit a repository from before the declaration
-    needs is the declaration itself — one new file, nothing else touched."""
+    """With the real tables, the only edit a repository from before the declaration needs, when
+    it carries no cadence, is the declaration itself — one new file, nothing else touched."""
     root = _write_repo(tmp_path)
     before = {path: (root / path).read_text() for path in _FILES}
     assert main(["config", "migrate", str(root)]) == 0
     out = capsys.readouterr().out
-    assert (root / "masterly.yaml").read_text() == (
-        f"schema_version: {_schema.CURRENT_SCHEMA_VERSION}\n"
-    )
+    assert _schema.CURRENT_SCHEMA_VERSION == 2
+    assert (root / "masterly.yaml").read_text() == "schema_version: 2\n"
     assert {path: (root / path).read_text() for path in _FILES} == before
-    assert out.count("+++ b/") == 1 and "now declared in masterly.yaml" in out
+    assert out.count("+++ b/") == 1 and "--- /dev/null\n+++ b/masterly.yaml\n" in out
+    assert "schema version 1 -> 2: 1 file(s) changed" in out
 
 
 def test_a_declaration_with_comments_is_edited_in_place(
@@ -691,7 +691,7 @@ def test_a_symlinked_file_is_skipped_listed_and_never_written(tmp_path: Path) ->
 def test_describe_and_dry_run_name_each_skipped_link_even_when_nothing_else_changes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _write_repo(tmp_path / "repo", {"masterly.yaml": "schema_version: 1\n"})
+    root = _write_repo(tmp_path / "repo", {"masterly.yaml": "schema_version: 2\n"})
     outside = tmp_path / "outside.yaml"
     outside.write_text("name: x\n", encoding="utf-8")
     _link(root / "data-models/b.yaml", outside)
@@ -950,7 +950,8 @@ def test_quoting_and_escaping_cover_every_character_that_is_not_printable() -> N
 
 # ---------------------------------------------------------------------------------------------
 # Retired fields (ADR 0155 §2): a rule set's `scan_minutes` becomes a generated scan pipeline.
-# The real table, applied at any declared version.
+# The real tables: schema version 2 no longer carries the field, and the edit applies at any
+# declared version.
 
 _CUSTOMER_RULES = (
     "# Customer data quality — owned by the MDM team.\n"
@@ -1009,10 +1010,11 @@ def _safe_load(text: str) -> Any:
 
 def test_the_retirement_table_holds_exactly_the_scan_minutes_retirement() -> None:
     """The ledger over the retirement table: exactly `dq_rules.scan_minutes` on `dq_rules`,
-    the same id the server's deprecation uses, at a path in the shared language, on a routed
-    section, and with a step in the engine that performs it."""
-    assert [(rule.id, rule.section) for rule in _schema.RETIREMENTS] == [
-        ("dq_rules.scan_minutes", "dq_rules")
+    the same id and `removed_in` the server's deprecation has, at a path in the shared language,
+    on a routed section, removed in a version this client knows, and with a step in the engine
+    that performs it."""
+    assert [(rule.id, rule.section, rule.removed_in) for rule in _schema.RETIREMENTS] == [
+        ("dq_rules.scan_minutes", "dq_rules", 2)
     ]
     sections = {section for _, section in _schema.PREFIX_TO_SECTION}
     for rule in _schema.RETIREMENTS:
@@ -1020,6 +1022,7 @@ def test_the_retirement_table_holds_exactly_the_scan_minutes_retirement() -> Non
         assert rule.id == f"{rule.section}.{rule.path.rsplit('.', 1)[-1]}", rule.id
         _schema.parse_path(rule.path)
         assert rule.why
+        assert 1 < rule.removed_in <= _schema.CURRENT_SCHEMA_VERSION, rule.id
     assert set(_engine._RETIRE) == {rule.id for rule in _schema.RETIREMENTS}
     assert _schema.RETIREMENTS[0].path == "config.scan_minutes"
 
@@ -1087,7 +1090,9 @@ def test_scan_minutes_becomes_a_generated_scan_pipeline(
         "  scan_minutes: 15   # how often to scan\n", ""
     )
     assert set(after) == set(before) | {"pipelines/dq-scan-Customer.yaml"}
-    others = set(before) - {rules}
+    assert after["masterly.yaml"] == b"schema_version: 2\n"
+    assert "schema version 1 -> 2: 3 file(s) changed" in out and "stays at" not in out
+    others = set(before) - {rules, "masterly.yaml"}
     assert {p: after[p] for p in others} == {p: before[p] for p in others}
 
     generated = after["pipelines/dq-scan-Customer.yaml"].decode()
@@ -1388,12 +1393,151 @@ def test_a_cadence_that_cannot_be_moved_is_left_alone_with_a_note(
 @pytest.mark.parametrize("held", ["null", "~", ""])
 def test_a_null_cadence_is_read_as_absent(tmp_path: Path, held: str) -> None:
     """Export writes `scan_minutes: null` for a rule set with no cadence, and the server reads
-    a null key as absent: there is nothing to migrate, to note, or to fail `--check` on."""
-    files = {"masterly.yaml": "schema_version: 1\n", "rules/data-quality/r.yaml": _rules("C", held)}
+    a null key as absent: there is nothing to migrate, to note, or to fail `--check` on, and
+    nothing that holds a version 1 repository back from version 2."""
+    files = {"masterly.yaml": "schema_version: 2\n", "rules/data-quality/r.yaml": _rules("C", held)}
     assert _engine.plan(_write_repo(tmp_path, files)).is_noop
     assert main(["config", "migrate", str(tmp_path)]) == 0
     assert main(["config", "migrate", str(tmp_path), "--check"], today=_AFTER_WINDOW) == 0
     assert {path: data.decode() for path, data in _tree(tmp_path).items()} == files
+
+    (tmp_path / "masterly.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+    assert main(["config", "migrate", str(tmp_path)]) == 0
+    assert {path: data.decode() for path, data in _tree(tmp_path).items()} == files
+
+
+# Version 2 is the version without the cadence: declared once none is left, held back until then.
+
+_IMMOVABLE = _rules("Supplier", "2000")
+_SUPPLIER = "rules/data-quality/supplier.yaml"
+_LEFT = f"{_SUPPLIER}: config.scan_minutes left in place: 2000 is not a whole number of minutes"
+_STAYS = "The schema version stays at 1: version 2 does not carry config.scan_minutes"
+
+
+def _declared(root: Path) -> str:
+    return (root / "masterly.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("config", ["  threshold: 0.9\n", "  scan_minutes: null\n"])
+def test_a_repository_on_version_2_without_a_cadence_has_nothing_to_migrate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], config: str
+) -> None:
+    """What the server exports once no cadence remains is what this client has nothing to do for."""
+    root = _write_repo(
+        tmp_path,
+        {
+            "masterly.yaml": "schema_version: 2\n",
+            "modules.yaml": "activated: []\n",
+            "rules/data-quality/r.yaml": f"model: C\nconfig:\n{config}rules: []\n",
+        },
+    )
+    before = _tree(root)
+    for flags in ([], ["--check"]):
+        assert main(["config", "migrate", str(root), *flags]) == 0
+        assert "declares schema version 2; nothing to migrate" in capsys.readouterr().out
+        assert _tree(root) == before
+
+
+@pytest.mark.parametrize("to", [[], ["--to", "2"]])
+def test_a_cadence_left_in_place_holds_the_version_and_the_others_still_move(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], to: list[str]
+) -> None:
+    """The server refuses a cadence on version 2 at once, and accepts it on version 1 through its
+    window, so the declaration waits for the last one."""
+    root = _write_repo(tmp_path, {**_SCAN_REPO, _SUPPLIER: _IMMOVABLE})
+    assert main(["config", "migrate", str(root), *to]) == 0
+    out = capsys.readouterr().out
+    after = _tree(root)
+    assert "scan_minutes" not in after["rules/data-quality/customer.yaml"].decode()
+    assert after["pipelines/dq-scan-Customer.yaml"].decode() == _GENERATED_CUSTOMER
+    assert after[_SUPPLIER].decode() == _IMMOVABLE
+    assert _declared(root) == "schema_version: 1\n" and "masterly.yaml" not in out
+    assert _LEFT in out and out.count(_STAYS) == 1
+
+    assert main(["config", "migrate", str(root), *to, "--check"]) == 1
+    out = capsys.readouterr().out
+    assert _LEFT in out and _STAYS in out
+    assert _tree(root) == after
+
+    # Settled by hand, the repository moves on.
+    (root / _SUPPLIER).write_text(_IMMOVABLE.replace("2000", "1440"), encoding="utf-8")
+    assert main(["config", "migrate", str(root), *to]) == 0
+    assert _declared(root) == "schema_version: 2\n"
+    assert main(["config", "migrate", str(root), *to, "--check"]) == 0
+
+
+@pytest.mark.parametrize(("left", "version"), [(False, 2), (True, 1)])
+def test_a_new_declaration_names_the_version_the_repository_is_valid_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], left: bool, version: int
+) -> None:
+    files = {"rules/data-quality/customer.yaml": _CUSTOMER_RULES}
+    root = _write_repo(tmp_path, {**files, _SUPPLIER: _IMMOVABLE} if left else files)
+    assert main(["config", "migrate", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert _declared(root) == f"schema_version: {version}\n"
+    assert (root / "pipelines/dq-scan-Customer.yaml").is_file()
+    assert (_STAYS in out) is left
+    assert ("schema version 1, now declared in masterly.yaml" in out) is left
+
+
+def test_a_repository_on_version_2_still_has_its_cadences_moved_and_is_never_moved_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _write_repo(
+        tmp_path, {**_SCAN_REPO, "masterly.yaml": "schema_version: 2\n", _SUPPLIER: _IMMOVABLE}
+    )
+    assert main(["config", "migrate", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "scan_minutes" not in (root / "rules/data-quality/customer.yaml").read_text()
+    assert (root / "pipelines/dq-scan-Customer.yaml").read_text() == _GENERATED_CUSTOMER
+    assert (root / _SUPPLIER).read_text() == _IMMOVABLE
+    assert _declared(root) == "schema_version: 2\n"
+    assert _LEFT in out and "stays at" not in out
+    assert main(["config", "migrate", str(root), "--check"]) == 1
+
+    (root / _SUPPLIER).unlink()
+    assert main(["config", "migrate", str(root), "--check"]) == 0
+
+
+def test_to_1_moves_a_cadence_and_keeps_the_declared_version(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """For an install that does not read version 2 yet."""
+    root = _write_repo(tmp_path, _SCAN_REPO)
+    assert main(["config", "migrate", str(root), "--to", "1"]) == 0
+    assert "stays at" not in capsys.readouterr().out
+    assert "scan_minutes" not in (root / "rules/data-quality/customer.yaml").read_text()
+    assert (root / "pipelines/dq-scan-Customer.yaml").read_text() == _GENERATED_CUSTOMER
+    assert _declared(root) == "schema_version: 1\n"
+
+    migrated = _tree(root)
+    for flags in ([], ["--check"]):
+        assert main(["config", "migrate", str(root), "--to", "1", *flags]) == 0
+        assert "nothing to migrate" in capsys.readouterr().out
+        assert _tree(root) == migrated
+    # Without it the version is still to be declared, so the check fails until it is.
+    assert main(["config", "migrate", str(root), "--check"]) == 1
+
+
+def test_a_version_newer_than_the_real_tables_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _write_repo(tmp_path, {**_SCAN_REPO, "masterly.yaml": "schema_version: 3\n"})
+    before = _tree(root)
+    for flags in ([], ["--check"]):
+        assert main(["config", "migrate", str(root), *flags]) == 2
+        assert "newer than this client understands (2)" in capsys.readouterr().err
+    assert _tree(root) == before
+
+
+def test_a_held_version_does_not_run_the_steps_of_the_version_it_does_not_declare(
+    tmp_path: Path, announced: _schema.Migration
+) -> None:
+    root = _write_repo(tmp_path, {**_FILES, _SUPPLIER: _IMMOVABLE})
+    planned = _engine.plan(root)
+    assert planned.to_version == 1 and planned.held_by == _schema.RETIREMENTS
+    assert [change.path for change in planned.changes] == [_SUPPLIER, "masterly.yaml"]
+    assert planned.changes[-1].after == "schema_version: 1\n"
 
 
 def test_a_rule_set_with_windows_line_endings_keeps_them(tmp_path: Path) -> None:
@@ -1426,6 +1570,20 @@ def test_a_new_declaration_is_still_written_last(tmp_path: Path) -> None:
         _engine.write(planned)
     written = _listing(root)
     assert "pipelines/dq-scan-Customer.yaml" in written and "masterly.yaml" not in written
+
+
+def test_an_existing_declaration_is_edited_last(tmp_path: Path) -> None:
+    """A rule set edit that fails leaves the repository declaring the version it was on."""
+    rules = "rules/data-quality/customer.yaml"
+    root = _write_repo(tmp_path, _SCAN_REPO)
+    planned = _engine.plan(root)
+    assert planned.changes[-1].after == "schema_version: 2\n"
+    (root / rules).unlink()
+    (root / rules).mkdir()  # the edit can no longer be written
+    with pytest.raises(OSError):
+        _engine.write(planned)
+    assert (root / "pipelines/dq-scan-Customer.yaml").is_file()
+    assert (root / "masterly.yaml").read_text() == "schema_version: 1\n"
 
 
 def test_a_second_run_on_a_migrated_repository_has_nothing_to_do(

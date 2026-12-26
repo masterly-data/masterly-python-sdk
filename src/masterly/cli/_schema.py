@@ -1,6 +1,7 @@
 """The configuration repository's shape, as the migrate command knows it: the layout, the
-schema version and its declaration file, the table of migrations between versions, and the
-tables of renames and retired fields that apply at any version.
+schema version and its declaration file, the table of migrations between versions, the table of
+renames, which are not tied to a version, and the table of retired fields, each with the version
+that no longer carries it.
 
 This mirrors the server's own knowledge (`modules/configuration/evolution.py` and the GitOps
 routing table in `masterly-application-backend`). Both sides read the same two things — the
@@ -25,8 +26,9 @@ from datetime import date
 from typing import Any, Literal
 
 #: The newest schema version this client can migrate a repository to. Moves together with the
-#: table below, and never ahead of the server release that validates that version.
-CURRENT_SCHEMA_VERSION = 1
+#: table below, and never ahead of the server release that validates that version: Masterly
+#: validates and exports version 2 from 0.148.0.
+CURRENT_SCHEMA_VERSION = 2
 
 #: The version a repository is on when it declares none: the one that predates the declaration.
 UNDECLARED_SCHEMA_VERSION = 1
@@ -177,11 +179,10 @@ class Migration:
 
 
 #: One entry per schema version after the first, contiguous — ``tests/test_cli_migrate.py``
-#: holds the table to that. Empty today: the current schema is version 1, retrofitted as the
-#: first version of the scheme with no change to its shape, and the first entries are the
-#: fields the product retired in place ahead of this command (``historized``,
-#: ``definition.relationships``).
-MIGRATIONS: tuple[Migration, ...] = ()
+#: holds the table to that. Version 2 is the first that removes a shape, a rule set's
+#: ``scan_minutes``. It has no steps here because its edit also creates a file, which a step on
+#: one document cannot: the edit is the ``dq_rules.scan_minutes`` entry of ``RETIREMENTS``.
+MIGRATIONS: tuple[Migration, ...] = (Migration(to_version=2, steps=()),)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -261,11 +262,14 @@ RENAMES: tuple[RenameRule, ...] = (
 
 
 # ---------------------------------------------------------------------------------------------
-# Retirements. A retired field is not a schema version either: the server warns on it through a
-# dated window (ADR 0082), and the edit that replaces it is more than a drop — it moves the
-# value into a new file. So it has its own table, applies at any declared version, never moves
-# the version or touches ``masterly.yaml``, and fails ``--check`` on any date: the field still
-# runs, but a repository that carries it is not on the shape the product now writes.
+# Retirements. A retired field is removed by a schema version, ``removed_in``, as in the server's
+# registry: below it the server warns on the field through a dated window (ADR 0082), and from it
+# on the server refuses the field on any date. The edit that replaces it is more than a drop — it
+# moves the value into a new file — so it has its own table beside ``MIGRATIONS``. It applies at
+# any declared version, also when ``--to`` names one below ``removed_in``. While a field is left
+# in place, the command does not move a repository to ``removed_in`` or later, because the server
+# would refuse the file at once. A retired field fails ``--check`` on any date: it may still run,
+# but a repository that carries it is not on the shape the product now writes.
 
 _SCAN_MINUTES_ANNOUNCED = date(2026, 11, 24)  # ADR 0155, accepted
 
@@ -273,23 +277,26 @@ _SCAN_MINUTES_ANNOUNCED = date(2026, 11, 24)  # ADR 0155, accepted
 @dataclass(frozen=True)
 class RetirementRule:
     """One retired field, under the id the server's linter ends its warning with. ``path`` is
-    where the field sits in a document of ``section``, in the path language above."""
+    where the field sits in a document of ``section``, in the path language above, and
+    ``removed_in`` the schema version that no longer carries it, as the server has it."""
 
     id: str
     section: str
     path: str
     announced: date
+    removed_in: int
     why: str
 
 
 #: Every retired field this client moves. ``tests/test_cli_migrate.py`` holds the table to its
-#: ids and sections.
+#: ids, sections and versions.
 RETIREMENTS: tuple[RetirementRule, ...] = (
     RetirementRule(
         id="dq_rules.scan_minutes",
         section="dq_rules",
         path="config.scan_minutes",
         announced=_SCAN_MINUTES_ANNOUNCED,
+        removed_in=2,
         why=(
             "a scheduled scan is a pipeline (ADR 0155 §2); the rule set's cadence becomes a "
             "generated scan pipeline in pipelines/"
