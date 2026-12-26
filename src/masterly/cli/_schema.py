@@ -62,6 +62,7 @@ PREFIX_TO_SECTION: tuple[tuple[str, str], ...] = (
     ("rules/record-layout/", "record_layouts"),
     ("rules/match/", "match_configs"),
     ("rules/data-quality/", "dq_rules"),
+    ("dq/library/", "dq_library"),
     ("rules/golden-profiles/", "golden_profiles"),
     ("code-lists/", "reference_lists"),
     ("reference/", "reference_lists"),
@@ -223,7 +224,7 @@ class RenameRule:
 
 
 #: Every rename the server announces (``evolution.RENAMES`` in ``masterly-application-backend``,
-#: as of its commit 7f483dde11), under the same ids. ``tests/test_cli_migrate.py`` holds the id
+#: as of its commit 3efaa95b97), under the same ids. ``tests/test_cli_migrate.py`` holds the id
 #: set to the server's.
 RENAMES: tuple[RenameRule, ...] = (
     RenameRule(
@@ -256,6 +257,16 @@ RENAMES: tuple[RenameRule, ...] = (
         new="code_list",
         announced=_CODE_LISTS_ANNOUNCED,
         why="an in_reference rule names its code list",
+        where=(("kind", "in_reference"),),
+    ),
+    RenameRule(
+        id="dq_library.code_list",
+        section="dq_library",
+        shape="field",
+        old="reference_list",
+        new="code_list",
+        announced=_CODE_LISTS_ANNOUNCED,
+        why="an in_reference library rule names its code list",
         where=(("kind", "in_reference"),),
     ),
 )
