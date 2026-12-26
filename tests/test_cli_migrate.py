@@ -213,6 +213,7 @@ def test_the_layout_routes_exactly_the_files_the_server_reads() -> None:
     assert _schema.section_of("data-models/account.yaml") == "data_models"
     assert _schema.section_of("rules/golden-profiles/company/sales.yml") == "golden_profiles"
     assert _schema.section_of("access/policies/mask.yaml") == "access_policies"
+    assert _schema.section_of("dq/library/x.yaml") == "dq_library"
     assert _schema.section_of("modules.yaml") is None
     assert _schema.section_of("masterly.yaml") is None
     assert _schema.section_of("data-models/notes.txt") is None
@@ -350,13 +351,14 @@ def _listing(root: Path) -> list[str]:
 
 def test_the_rename_table_holds_the_servers_ids_and_routes_every_section() -> None:
     """The ledger over the rename table: exactly the ids of the server's `evolution.RENAMES`
-    (backend 7f483dde11), each `<section>.<new name>` on a routed section, the cutover twelve
+    (backend 3efaa95b97), each `<section>.<new name>` on a routed section, the cutover twelve
     months after the announcement, and the one rename a working tree has nothing for marked
     not applicable with its reason."""
     assert {rule.id for rule in _schema.RENAMES} == {
         "reference_lists.code_lists",
         "reference_lists.code-lists",
         "dq_rules.code_list",
+        "dq_library.code_list",
     }
     sections = {section for _, section in _schema.PREFIX_TO_SECTION}
     for rule in _schema.RENAMES:
@@ -368,6 +370,7 @@ def test_the_rename_table_holds_the_servers_ids_and_routes_every_section() -> No
     assert by_id["reference_lists.code_lists"].not_applicable
     assert by_id["reference_lists.code-lists"].shape == "path_prefix"
     assert by_id["dq_rules.code_list"].where == (("kind", "in_reference"),)
+    assert by_id["dq_library.code_list"].where == (("kind", "in_reference"),)
 
 
 def test_a_rename_moves_the_file_and_renames_the_key_and_a_second_run_has_nothing_to_do(
@@ -499,6 +502,90 @@ def test_check_fails_on_a_pending_rename_only_after_its_cutover(
         assert _tree(root) == before and _listing(root) == listing
     assert main(["config", "migrate", str(root)]) == 0
     assert main(["config", "migrate", str(root), "--check"], today=_AFTER_CUTOVER) == 0
+
+
+# A rule library file (`dq/library/<id>.yaml`): an `{id, config}` envelope, the predicate nested
+# in the config.
+_LIBRARY_PATH = "dq/library/valid-country.yaml"
+_LIBRARY_RULE = (
+    "# Shared by every country column.\n"
+    "id: valid-country\n"
+    "config:\n"
+    "  id: valid-country\n"
+    "  predicate:\n"
+    "    kind: in_reference\n"
+    "    attribute: $attribute\n"
+    "    reference_list: countries\n"
+)
+_LIBRARY_REPO = {"masterly.yaml": "schema_version: 1\n", _LIBRARY_PATH: _LIBRARY_RULE}
+
+
+def test_a_library_rule_has_its_key_renamed_and_a_second_run_has_nothing_to_do(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _write_repo(tmp_path, _LIBRARY_REPO)
+    before = _tree(root)
+
+    assert main(["config", "migrate", str(root)]) == 0
+    out = capsys.readouterr().out
+    after = _tree(root)
+
+    assert after == {
+        **before,
+        _LIBRARY_PATH: _LIBRARY_RULE.replace(
+            "    reference_list: countries\n", "    code_list: countries\n"
+        ).encode(),
+    }
+    assert "dq_library.code_list" in out
+
+    assert main(["config", "migrate", str(root)]) == 0
+    assert "nothing to migrate" in capsys.readouterr().out
+    assert _tree(root) == after
+
+
+@pytest.mark.parametrize(
+    ("files", "rule_id"),
+    [
+        (_LIBRARY_REPO, "dq_library.code_list"),
+        (
+            {"masterly.yaml": "schema_version: 1\n", "rules/data-quality/country.yaml": _RULE},
+            "dq_rules.code_list",
+        ),
+    ],
+    ids=["library", "data-quality"],
+)
+def test_check_treats_a_library_rule_rename_as_it_treats_a_data_quality_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], files: dict[str, str], rule_id: str
+) -> None:
+    root = _write_repo(tmp_path, files)
+    before, listing = _tree(root), _listing(root)
+    for day, code in ((_BEFORE_CUTOVER, 0), (_AFTER_CUTOVER, 1)):
+        assert main(["config", "migrate", str(root), "--check"], today=day) == code
+        assert rule_id in capsys.readouterr().out
+        assert _tree(root) == before and _listing(root) == listing
+    assert main(["config", "migrate", str(root)]) == 0
+    assert main(["config", "migrate", str(root), "--check"], today=_AFTER_CUTOVER) == 0
+
+
+def test_a_library_rule_of_another_kind_keeps_reference_list(tmp_path: Path) -> None:
+    text = _LIBRARY_RULE.replace("kind: in_reference", "kind: in_set")
+    root = _write_repo(tmp_path, {**_LIBRARY_REPO, _LIBRARY_PATH: text})
+    before = _tree(root)
+    assert main(["config", "migrate", str(root)]) == 0
+    assert _tree(root) == before
+
+
+def test_a_library_rule_with_both_names_keeps_both_and_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = _LIBRARY_RULE + "    code_list: countries\n"
+    root = _write_repo(tmp_path, {**_LIBRARY_REPO, _LIBRARY_PATH: text})
+    before = _tree(root)
+    assert main(["config", "migrate", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert _tree(root) == before
+    assert "Not done mechanically" in out
+    assert f"{_LIBRARY_PATH}: config.predicate carries both 'reference_list'" in out
 
 
 def test_a_pending_migration_still_fails_check_before_the_cutover(
