@@ -517,7 +517,7 @@ _LIBRARY_RULE = (
     "    attribute: $attribute\n"
     "    reference_list: countries\n"
 )
-_LIBRARY_REPO = {"masterly.yaml": "schema_version: 1\n", _LIBRARY_PATH: _LIBRARY_RULE}
+_LIBRARY_REPO = {"masterly.yaml": "schema_version: 2\n", _LIBRARY_PATH: _LIBRARY_RULE}
 
 
 def test_a_library_rule_has_its_key_renamed_and_a_second_run_has_nothing_to_do(
@@ -548,7 +548,7 @@ def test_a_library_rule_has_its_key_renamed_and_a_second_run_has_nothing_to_do(
     [
         (_LIBRARY_REPO, "dq_library.code_list"),
         (
-            {"masterly.yaml": "schema_version: 1\n", "rules/data-quality/country.yaml": _RULE},
+            {"masterly.yaml": "schema_version: 2\n", "rules/data-quality/country.yaml": _RULE},
             "dq_rules.code_list",
         ),
     ],
